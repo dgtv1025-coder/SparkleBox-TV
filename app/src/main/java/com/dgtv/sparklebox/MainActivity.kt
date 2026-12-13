@@ -27,6 +27,7 @@ import androidx.media3.datasource.DataSpec
 import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.datasource.HttpDataSource
 import androidx.media3.datasource.TransferListener
+import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.drm.DefaultDrmSessionManager
 import androidx.media3.exoplayer.drm.FrameworkMediaDrm
@@ -236,8 +237,19 @@ class MainActivity : AppCompatActivity() {
         if (ch.clearKeyId.isNullOrEmpty()) return null
         return try {
             val arr = JSONArray()
-            if (ch.clearKeySecret == "MULTI" || ch.clearKeyId.contains(":")) ch.clearKeyId.split(",").forEach { p -> p.trim().split(":").takeIf { it.size == 2 }?.let { arr.put(JSONObject().put("kty", "oct").put("k", toB64(it[1])).put("kid", toB64(it[0]))) } }
-            else if (!ch.clearKeySecret.isNullOrEmpty()) arr.put(JSONObject().put("kty", "oct").put("k", toB64(ch.clearKeySecret)).put("kid", toB64(ch.clearKeyId)))
+            if (ch.clearKeySecret == "MULTI" || ch.clearKeyId.contains(":")) {
+                ch.clearKeyId.split(",").forEach { p ->
+                    p.trim().split(":").takeIf { it.size == 2 }?.let {
+                        val a = toB64(it[0]); val b = toB64(it[1])
+                        arr.put(JSONObject().put("kty", "oct").put("kid", a).put("k", b))
+                        arr.put(JSONObject().put("kty", "oct").put("kid", b).put("k", a))
+                    }
+                }
+            } else if (!ch.clearKeySecret.isNullOrEmpty()) {
+                val a = toB64(ch.clearKeyId); val b = toB64(ch.clearKeySecret)
+                arr.put(JSONObject().put("kty", "oct").put("kid", a).put("k", b))
+                arr.put(JSONObject().put("kty", "oct").put("kid", b).put("k", a))
+            }
             if (arr.length() == 0) return null
             DefaultDrmSessionManager.Builder().setUuidAndExoMediaDrmProvider(C.CLEARKEY_UUID, FrameworkMediaDrm.DEFAULT_PROVIDER).setMultiSession(true).build(LocalMediaDrmCallback(JSONObject().put("keys", arr).put("type", "temporary").toString().toByteArray()))
         } catch (_: Exception) { null }
@@ -284,6 +296,9 @@ class MainActivity : AppCompatActivity() {
     private fun playChannel(ch: Channel, closeGuide: Boolean) {
         try {
             currentChannel = ch; player?.release()
+            val rf = DefaultRenderersFactory(this)
+                .setEnableDecoderFallback(true)
+                .setExtensionRendererMode(DefaultRenderersFactory.EXTENSION_RENDERER_MODE_PREFER)
             val mf = DefaultMediaSourceFactory(this)
                 .setDataSourceFactory(sparkleDataSourceFactory(ch))
                 .apply { buildDrm(ch)?.let { d -> setDrmSessionManagerProvider { d } } }
@@ -293,13 +308,14 @@ class MainActivity : AppCompatActivity() {
                 else if (ch.url.contains(".mpd", true)) setMimeType(MimeTypes.APPLICATION_MPD)
             }
 
-            player = ExoPlayer.Builder(this).setMediaSourceFactory(mf).build().also { exo ->
+            player = ExoPlayer.Builder(this, rf).setMediaSourceFactory(mf).build().also { exo ->
                 playerView?.player = exo; exo.setMediaItem(mb.build()); exo.prepare(); exo.playWhenReady = true
                 exo.addListener(object : Player.Listener {
                     override fun onVideoSizeChanged(v: VideoSize) { if (v.width > 0) setTxt("tvDthRes", "${v.width}X${v.height}P") }
                     override fun onPlayerError(e: PlaybackException) {
                         val httpErr = (e.cause as? HttpDataSource.InvalidResponseCodeException)?.let { "HTTP ${it.responseCode} (${it.dataSpec.uri.host})" }
-                        Toast.makeText(this@MainActivity, "Stream Error: ${httpErr ?: e.errorCodeName}", Toast.LENGTH_LONG).show()
+                        val detail = httpErr ?: "${e.errorCodeName}: ${e.cause?.message ?: e.message}"
+                        Toast.makeText(this@MainActivity, "Stream Error: $detail", Toast.LENGTH_LONG).show()
                     }
                 })
             }
