@@ -36,6 +36,9 @@ import okhttp3.OkHttpClient
 import okhttp3.Request
 import org.json.JSONArray
 import org.json.JSONObject
+import java.net.CookieHandler
+import java.net.CookieManager
+import java.net.CookiePolicy
 import java.text.SimpleDateFormat
 import java.util.*
 import java.util.concurrent.Executors
@@ -117,6 +120,9 @@ class MainActivity : AppCompatActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         try {
+            if (CookieHandler.getDefault() == null) {
+                CookieHandler.setDefault(CookieManager(null, CookiePolicy.ACCEPT_ALL))
+            }
             setContentView(R.layout.activity_main)
             WindowCompat.setDecorFitsSystemWindows(window, false)
             WindowInsetsControllerCompat(window, window.decorView).apply { hide(WindowInsetsCompat.Type.systemBars()); systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE }
@@ -172,7 +178,7 @@ class MainActivity : AppCompatActivity() {
         Toast.makeText(this, "Syncing Channels...", Toast.LENGTH_SHORT).show()
         executor.execute {
             try {
-                val req = Request.Builder().url(url).header("User-Agent", "plaYtv/7.1.3 (Linux;Android 13) ExoPlayerLib/2.11.7").build()
+                val req = Request.Builder().url(url).header("User-Agent", "SparkleTV/2.0 (Linux;Android 13) ExoPlayerLib/2.18.1").build()
                 val body = OkHttpClient.Builder().followRedirects(true).followSslRedirects(true).build().newCall(req).execute().body?.string() ?: ""
                 handler.post {
                     if (body.contains("#EXTINF")) { getSharedPreferences("sb_prefs", MODE_PRIVATE).edit().putString("cached_m3u", body).apply(); loadParsedM3u(body) }
@@ -226,16 +232,12 @@ class MainActivity : AppCompatActivity() {
             val reqProps = mutableMapOf<String, String>()
             ch.referer?.let { reqProps["Referer"] = it }
             ch.cookie?.let { reqProps["Cookie"] = it }
-            if (reqProps["Cookie"].isNullOrEmpty() && ch.url.contains("Cookie=", true)) {
-                reqProps["Cookie"] = ch.url.substringAfter("Cookie=", "").substringBefore("&").substringBefore("|")
-            }
 
             val httpFactory = DefaultHttpDataSource.Factory().setUserAgent(ua).setAllowCrossProtocolRedirects(true).setDefaultRequestProperties(reqProps)
             val mf = DefaultMediaSourceFactory(this).setDataSourceFactory(httpFactory).apply { buildDrm(ch)?.let { d -> setDrmSessionManagerProvider { d } } }
-            val cleanUrl = ch.url.substringBefore("|").trim()
-            val mb = MediaItem.Builder().setUri(cleanUrl).apply {
-                if (cleanUrl.contains(".m3u8", true)) setMimeType(MimeTypes.APPLICATION_M3U8)
-                else setMimeType(MimeTypes.APPLICATION_MPD)
+            val mb = MediaItem.Builder().setUri(ch.url).apply {
+                if (ch.url.contains(".m3u8", true)) setMimeType(MimeTypes.APPLICATION_M3U8)
+                else if (ch.url.contains(".mpd", true)) setMimeType(MimeTypes.APPLICATION_MPD)
             }
 
             player = ExoPlayer.Builder(this).setMediaSourceFactory(mf).build().also { exo ->
