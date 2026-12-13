@@ -14,23 +14,32 @@ import android.view.View
 import android.view.ViewGroup
 import android.widget.*
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.annotation.OptIn
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
+import androidx.media3.common.C
 import androidx.media3.common.MediaItem
+import androidx.media3.common.MimeTypes
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.VideoSize
+import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.drm.DefaultDrmSessionManager
+import androidx.media3.exoplayer.drm.FrameworkMediaDrm
+import androidx.media3.exoplayer.drm.LocalMediaDrmCallback
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.ui.PlayerView
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
+import android.util.Base64
 import coil.load
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import org.json.JSONArray
 import org.json.JSONObject
 import java.text.SimpleDateFormat
 import java.util.*
@@ -292,25 +301,72 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    private fun toB64Url(hex: String): String {
+        val c = hex.replace("-", "").trim()
+        return if (c.length == 32 && c.all { it in '0'..'9' || it in 'a'..'f' || it in 'A'..'F' }) {
+            val bytes = ByteArray(16) { i -> c.substring(i * 2, i * 2 + 2).toInt(16).toByte() }
+            Base64.encodeToString(bytes, Base64.URL_SAFE or Base64.NO_PADDING or Base64.NO_WRAP)
+        } else {
+            hex.replace("+", "-").replace("/", "_").replace("=", "")
+        }
+    }
+
+    @OptIn(UnstableApi::class)
+    private fun buildMultiClearKey(ch: Channel): DefaultDrmSessionManager? {
+        if (ch.clearKeyId.isNullOrEmpty()) return null
+        return try {
+            val keysArr = JSONArray()
+            if (ch.clearKeySecret == "MULTI" || ch.clearKeyId.contains(":")) {
+                ch.clearKeyId.split(",").forEach { pair ->
+                    val parts = pair.trim().split(":")
+                    if (parts.size == 2) {
+                        keysArr.put(JSONObject().put("kty", "oct").put("k", toB64Url(parts[1])).put("kid", toB64Url(parts[0])))
+                    }
+                }
+            } else if (!ch.clearKeySecret.isNullOrEmpty()) {
+                keysArr.put(JSONObject().put("kty", "oct").put("k", toB64Url(ch.clearKeySecret)).put("kid", toB64Url(ch.clearKeyId)))
+            }
+            if (keysArr.length() == 0) return null
+            val json = JSONObject().put("keys", keysArr).put("type", "temporary").toString()
+            DefaultDrmSessionManager.Builder()
+                .setUuidAndExoMediaDrmProvider(C.CLEARKEY_UUID, FrameworkMediaDrm.DEFAULT_PROVIDER)
+                .setMultiSession(true)
+                .build(LocalMediaDrmCallback(json.toByteArray()))
+        } catch (_: Exception) { null }
+    }
+
+    @OptIn(UnstableApi::class)
     private fun playChannel(ch: Channel, closeGuide: Boolean) {
         currentChannel = ch
         player?.release()
-        val headers = mutableMapOf("User-Agent" to (ch.userAgent ?: "plaYtv/7.1.3 (Linux;Android 13) ExoPlayerLib/2.11.7"))
-        ch.referer?.let { headers["Referer"] = it }
-        ch.cookie?.let { headers["Cookie"] = it }
+        val ua = ch.userAgent ?: "plaYtv/7.1.3 (Linux;Android 13) ExoPlayerLib/2.11.7"
         val okClient = OkHttpClient.Builder()
             .followRedirects(true)
             .followSslRedirects(true)
             .connectTimeout(15, TimeUnit.SECONDS)
             .readTimeout(15, TimeUnit.SECONDS)
+            .addInterceptor { chain ->
+                val b = chain.request().newBuilder().header("User-Agent", ua)
+                ch.referer?.let { b.header("Referer", it) }
+                ch.cookie?.let { b.header("Cookie", it) }
+                chain.proceed(b.build())
+            }
             .build()
-        val httpFactory = OkHttpDataSource.Factory(okClient).setDefaultRequestProperties(headers)
+
+        val httpFactory = OkHttpDataSource.Factory(okClient)
         val mediaFactory = DefaultMediaSourceFactory(this).setDataSourceFactory(httpFactory)
-        StreamHelper.buildClearKeyDrm(ch)?.let { drm -> mediaFactory.setDrmSessionManagerProvider { drm } }
+        buildMultiClearKey(ch)?.let { drm -> mediaFactory.setDrmSessionManagerProvider { drm } }
+
+        val mediaBuilder = MediaItem.Builder().setUri(ch.url)
+        if (ch.url.contains(".mpd", ignoreCase = true)) {
+            mediaBuilder.setMimeType(MimeTypes.APPLICATION_MPD)
+        } else if (ch.url.contains(".m3u8", ignoreCase = true)) {
+            mediaBuilder.setMimeType(MimeTypes.APPLICATION_M3U8)
+        }
 
         player = ExoPlayer.Builder(this).setMediaSourceFactory(mediaFactory).build().also { exo ->
             playerView?.player = exo
-            exo.setMediaItem(MediaItem.fromUri(ch.url))
+            exo.setMediaItem(mediaBuilder.build())
             exo.prepare(); exo.playWhenReady = true
             exo.addListener(object : Player.Listener {
                 override fun onVideoSizeChanged(v: VideoSize) {
@@ -376,46 +432,4 @@ class MainActivity : AppCompatActivity() {
                 val row = LinearLayout(p.context).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
                     setPadding(20, 18, 20, 18); isFocusable = true; isLongClickable = true
                     layoutParams = ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT) }
-                row.addView(TextView(p.context).apply { id = android.R.id.text1; setBackgroundColor(0xFFE52D27.toInt()); setTextColor(0xFFFFFFFF.toInt()); setPadding(12, 4, 12, 4); textSize = 11f })
-                row.addView(TextView(p.context).apply { id = android.R.id.text2; setTextColor(0xFFFFFFFF.toInt()); setPadding(20, 0, 0, 0); textSize = 14f })
-                return object : RecyclerView.ViewHolder(row) {}
-            }
-            override fun getItemCount() = filteredChannels.size
-            override fun onBindViewHolder(h: RecyclerView.ViewHolder, pos: Int) {
-                val ch = filteredChannels[pos]
-                h.itemView.findViewById<TextView>(android.R.id.text1).text = getEffectiveChNo(ch)
-                val nowProg = epgMap[ch.tvgId]?.firstOrNull { it.start <= System.currentTimeMillis() && it.stop > System.currentTimeMillis() }?.title
-                h.itemView.findViewById<TextView>(android.R.id.text2).text = if (nowProg != null) "${ch.name}  •  $nowProg" else ch.name
-                h.itemView.setOnClickListener { playChannel(ch, true) }
-                h.itemView.setOnLongClickListener { showChannelOptionsMenu(ch); true }
-            }
-        }
-    }
-
-    private fun showNumpadDialog() {
-        val et = EditText(this).apply { hint = "Channel number"; inputType = InputType.TYPE_CLASS_NUMBER }
-        AlertDialog.Builder(this).setTitle("Jump to Channel").setView(et)
-            .setPositiveButton("Go") { _, _ -> allChannels.find { getEffectiveChNo(it) == et.text.toString().trim() }?.let { playChannel(it, true) } }
-            .setNegativeButton("Cancel", null).show()
-    }
-
-    override fun onKeyDown(keyCode: Int, event: KeyEvent?): Boolean {
-        if (keyCode in KeyEvent.KEYCODE_0..KeyEvent.KEYCODE_9) {
-            digitBuffer += (keyCode - KeyEvent.KEYCODE_0).toString()
-            tvNumpadOsd?.text = digitBuffer; tvNumpadOsd?.visibility = View.VISIBLE
-            handler.removeCallbacks(commitDigitsRunnable); handler.postDelayed(commitDigitsRunnable, 1600)
-            return true
-        }
-        if (keyCode == KeyEvent.KEYCODE_BACK) {
-            if (guideOverlay?.visibility == View.VISIBLE && currentChannel != null) { setGuideVisible(false); return true }
-            if (guideOverlay?.visibility != View.VISIBLE) { setGuideVisible(true); return true }
-        }
-        if ((keyCode == KeyEvent.KEYCODE_DPAD_CENTER || keyCode == KeyEvent.KEYCODE_ENTER) && guideOverlay?.visibility != View.VISIBLE) {
-            if (dthInfoBar?.visibility == View.VISIBLE) setGuideVisible(true) else showDthBar()
-            return true
-        }
-        return super.onKeyDown(keyCode, event)
-    }
-
-    override fun onDestroy() { super.onDestroy(); player?.release() }
-}
+                row.addView(TextView(p.context).apply { id = android.R.id.text1; setBackgroundColor(0xFFE52D27.toInt()); setTextColor(0xFFFFFFFF.toInt()); setPadding(12, 4, 12, 4); t
