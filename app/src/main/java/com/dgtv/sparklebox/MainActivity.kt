@@ -22,7 +22,11 @@ import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import androidx.media3.common.*
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.datasource.DataSource
+import androidx.media3.datasource.DataSpec
 import androidx.media3.datasource.DefaultHttpDataSource
+import androidx.media3.datasource.HttpDataSource
+import androidx.media3.datasource.TransferListener
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.drm.DefaultDrmSessionManager
 import androidx.media3.exoplayer.drm.FrameworkMediaDrm
@@ -32,15 +36,16 @@ import androidx.media3.ui.PlayerView
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
 import coil.load
+import okhttp3.Cookie
+import okhttp3.CookieJar
+import okhttp3.HttpUrl
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import org.json.JSONArray
 import org.json.JSONObject
-import java.net.CookieHandler
-import java.net.CookieManager
-import java.net.CookiePolicy
 import java.text.SimpleDateFormat
 import java.util.*
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
 
 data class Channel(
@@ -73,6 +78,23 @@ class MainActivity : AppCompatActivity() {
 
     private val handler = Handler(Looper.getMainLooper())
     private val executor = Executors.newSingleThreadExecutor()
+    private val sharedCookies = ConcurrentHashMap<String, String>()
+
+    private val okHttpClient = OkHttpClient.Builder()
+        .cookieJar(object : CookieJar {
+            override fun saveFromResponse(url: HttpUrl, cookies: List<Cookie>) {
+                cookies.forEach { sharedCookies[it.name] = it.value }
+            }
+            override fun loadForRequest(url: HttpUrl): List<Cookie> {
+                return sharedCookies.map { (k, v) ->
+                    Cookie.Builder().name(k).value(v).domain(url.host).path("/").build()
+                }
+            }
+        })
+        .followRedirects(true)
+        .followSslRedirects(true)
+        .build()
+
     private var digitBuffer = ""
     private val hideDthRunnable = Runnable { dthInfoBar?.visibility = View.GONE }
     private val commitDigitsRunnable = Runnable {
@@ -120,9 +142,6 @@ class MainActivity : AppCompatActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         try {
-            if (CookieHandler.getDefault() == null) {
-                CookieHandler.setDefault(CookieManager(null, CookiePolicy.ACCEPT_ALL))
-            }
             setContentView(R.layout.activity_main)
             WindowCompat.setDecorFitsSystemWindows(window, false)
             WindowInsetsControllerCompat(window, window.decorView).apply { hide(WindowInsetsCompat.Type.systemBars()); systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE }
@@ -178,8 +197,8 @@ class MainActivity : AppCompatActivity() {
         Toast.makeText(this, "Syncing Channels...", Toast.LENGTH_SHORT).show()
         executor.execute {
             try {
-                val req = Request.Builder().url(url).header("User-Agent", "SparkleTV/2.0 (Linux;Android 13) ExoPlayerLib/2.18.1").build()
-                val body = OkHttpClient.Builder().followRedirects(true).followSslRedirects(true).build().newCall(req).execute().body?.string() ?: ""
+                val req = Request.Builder().url(url).header("User-Agent", "SparkleTV/2.0 (Linux;Android 13)").build()
+                val body = okHttpClient.newCall(req).execute().body?.string() ?: ""
                 handler.post {
                     if (body.contains("#EXTINF")) { getSharedPreferences("sb_prefs", MODE_PRIVATE).edit().putString("cached_m3u", body).apply(); loadParsedM3u(body) }
                     else Toast.makeText(this, "Invalid M3U (0 CH)", Toast.LENGTH_SHORT).show()
@@ -225,16 +244,50 @@ class MainActivity : AppCompatActivity() {
     }
 
     @OptIn(UnstableApi::class)
+    private fun sparkleDataSourceFactory(ch: Channel): DataSource.Factory {
+        val ua = ch.userAgent ?: "plaYtv/7.1.3 (Linux;Android 13) ExoPlayerLib/2.11.7"
+        val baseFactory = DefaultHttpDataSource.Factory()
+            .setUserAgent(ua)
+            .setAllowCrossProtocolRedirects(true)
+            .setConnectTimeoutMs(15000)
+            .setReadTimeoutMs(15000)
+
+        return DataSource.Factory {
+            val ds = baseFactory.createDataSource()
+            object : DataSource {
+                override fun addTransferListener(tl: TransferListener) = ds.addTransferListener(tl)
+                override fun open(dataSpec: DataSpec): Long {
+                    val headers = mutableMapOf<String, String>("Accept" to "*/*", "Connection" to "keep-alive")
+                    ch.referer?.let { headers["Referer"] = it }
+                    val cookieParts = mutableListOf<String>()
+                    ch.cookie?.takeIf { it.isNotEmpty() }?.let { cookieParts.add(it) }
+                    if (sharedCookies.isNotEmpty()) cookieParts.add(sharedCookies.entries.joinToString("; ") { "${it.key}=${it.value}" })
+                    if (cookieParts.isNotEmpty()) headers["Cookie"] = cookieParts.joinToString("; ")
+                    headers.forEach { (k, v) -> ds.setRequestProperty(k, v) }
+                    val len = ds.open(dataSpec)
+                    ds.responseHeaders["Set-Cookie"]?.forEach { rawCookie ->
+                        val pair = rawCookie.substringBefore(";").trim()
+                        val eq = pair.indexOf("=")
+                        if (eq > 0) sharedCookies[pair.substring(0, eq).trim()] = pair.substring(eq + 1).trim()
+                    }
+                    return len
+                }
+                override fun read(buffer: ByteArray, offset: Int, length: Int) = ds.read(buffer, offset, length)
+                override fun getUri() = ds.uri
+                override fun getResponseHeaders() = ds.responseHeaders
+                override fun close() = ds.close()
+            }
+        }
+    }
+
+    @OptIn(UnstableApi::class)
     private fun playChannel(ch: Channel, closeGuide: Boolean) {
         try {
             currentChannel = ch; player?.release()
-            val ua = ch.userAgent ?: "plaYtv/7.1.3 (Linux;Android 13) ExoPlayerLib/2.11.7"
-            val reqProps = mutableMapOf<String, String>()
-            ch.referer?.let { reqProps["Referer"] = it }
-            ch.cookie?.let { reqProps["Cookie"] = it }
+            val mf = DefaultMediaSourceFactory(this)
+                .setDataSourceFactory(sparkleDataSourceFactory(ch))
+                .apply { buildDrm(ch)?.let { d -> setDrmSessionManagerProvider { d } } }
 
-            val httpFactory = DefaultHttpDataSource.Factory().setUserAgent(ua).setAllowCrossProtocolRedirects(true).setDefaultRequestProperties(reqProps)
-            val mf = DefaultMediaSourceFactory(this).setDataSourceFactory(httpFactory).apply { buildDrm(ch)?.let { d -> setDrmSessionManagerProvider { d } } }
             val mb = MediaItem.Builder().setUri(ch.url).apply {
                 if (ch.url.contains(".m3u8", true)) setMimeType(MimeTypes.APPLICATION_M3U8)
                 else if (ch.url.contains(".mpd", true)) setMimeType(MimeTypes.APPLICATION_MPD)
@@ -244,7 +297,10 @@ class MainActivity : AppCompatActivity() {
                 playerView?.player = exo; exo.setMediaItem(mb.build()); exo.prepare(); exo.playWhenReady = true
                 exo.addListener(object : Player.Listener {
                     override fun onVideoSizeChanged(v: VideoSize) { if (v.width > 0) setTxt("tvDthRes", "${v.width}X${v.height}P") }
-                    override fun onPlayerError(e: PlaybackException) { Toast.makeText(this@MainActivity, "Stream Error: ${e.errorCodeName} - ${e.cause?.message ?: e.message}", Toast.LENGTH_LONG).show() }
+                    override fun onPlayerError(e: PlaybackException) {
+                        val httpErr = (e.cause as? HttpDataSource.InvalidResponseCodeException)?.let { "HTTP ${it.responseCode} (${it.dataSpec.uri.host})" }
+                        Toast.makeText(this@MainActivity, "Stream Error: ${httpErr ?: e.errorCodeName}", Toast.LENGTH_LONG).show()
+                    }
                 })
             }
             updateDthBar(ch); if (closeGuide) setGuideVisible(false)
