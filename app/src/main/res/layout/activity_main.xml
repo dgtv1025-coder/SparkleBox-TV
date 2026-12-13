@@ -21,131 +21,70 @@
         android:layout_gravity="top|end"
         android:layout_margin="24dp"
         android:background="#CC111827"
-        android:paddingHorizontal="18dp"
-        android:paddingVertical="10dp"
+        android:padding="12dp"
         android:textColor="#FFFFFF"
-        android:textSize="26sp"
-        android:textStyle="bold"
+        android:textSize="24sp"
         android:visibility="gone" />
 
-    <!-- DTH Info Bar -->
     <LinearLayout
         android:id="@+id/dthInfoBar"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:layout_gravity="bottom"
-        android:layout_margin="20dp"
+        android:layout_margin="16dp"
         android:background="#E6111827"
         android:gravity="center_vertical"
         android:orientation="horizontal"
-        android:padding="16dp"
+        android:padding="14dp"
         android:visibility="gone">
 
-        <ImageView
-            android:id="@+id/ivDthLogo"
-            android:layout_width="56dp"
-            android:layout_height="56dp"
-            android:background="#1F2937"
-            android:padding="6dp"
-            android:scaleType="fitCenter" />
+        <ImageView android:id="@+id/ivDthLogo" android:layout_width="52dp" android:layout_height="52dp" android:background="#1F2937" android:padding="4dp" />
 
-        <LinearLayout
-            android:layout_width="0dp"
-            android:layout_height="wrap_content"
-            android:layout_marginStart="14dp"
-            android:layout_weight="1"
-            android:orientation="vertical">
-
-            <LinearLayout
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:gravity="center_vertical"
-                android:orientation="horizontal">
-
-                <TextView
-                    android:id="@+id/tvDthChNo"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:background="#E52D27"
-                    android:paddingHorizontal="8dp"
-                    android:paddingVertical="2dp"
-                    android:text="001"
-                    android:textColor="#FFFFFF"
-                    android:textSize="13sp"
-                    android:textStyle="bold" />
-
-                <TextView
-                    android:id="@+id/tvDthChName"
-                    android:layout_width="0dp"
-                    android:layout_height="wrap_content"
-                    android:layout_marginStart="10dp"
-                    android:layout_weight="1"
-                    android:ellipsize="end"
-                    android:maxLines="1"
-                    android:text="Channel Name"
-                    android:textColor="#FFFFFF"
-                    android:textSize="17sp"
-                    android:textStyle="bold" />
-
-                <TextView
-                    android:id="@+id/tvDthClock"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:text="12:00 PM"
-                    android:textColor="#E5E7EB"
-                    android:textSize="13sp" />
+        <LinearLayout android:layout_width="0dp" android:layout_height="wrap_content" android:layout_marginStart="12dp" android:layout_weight="1" android:orientation="vertical">
+            <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="horizontal">
+                <TextView android:id="@+id/tvDthChNo" android:layout_width="wrap_content" android:layout_height="wrap_content" android:background="#E52D27" android:padding="4dp" android:text="001" android:textColor="#FFFFFF" android:textStyle="bold" />
+                <TextView android:id="@+id/tvDthChName" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_marginStart="8dp" android:layout_weight="1" android:text="Channel" android:textColor="#FFFFFF" android:textSize="16sp" android:textStyle="bold" />
+                <TextView android:id="@+id/tvDthClock" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="12:00 PM" android:textColor="#E5E7EB" android:textSize="12sp" />
             </LinearLayout>
-
-            <LinearLayout
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="4dp"
-                android:orientation="horizontal">
-
-                <TextView
-                    android:id="@+id/tvDthGroup"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:background="#374151"
-                    android:paddingHorizontal="6dp"
-                    android:paddingVertical="1dp"
-                    android:text="General"
-                    android:textColor="#D1D5DB"
-                    android:textSize="11sp" />
-
-                <TextView
-                    android:id="@+id/tvDthRes"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:layout_marginStart="6dp"
-                    android:background="#1F2937"
-                    android:paddingHorizontal="6dp"
-                    android:paddingVertical="1dp"
-                    android:text="1920X1080P"
-                    android:textColor="#93C5FD"
-                    android:textSize="11sp" />
+            <LinearLayout android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_marginTop="3dp" android:orientation="horizontal">
+                <TextView android:id="@+id/tvDthGroup" android:layout_width="wrap_content" android:layout_height="wrap_content" android:background="#374151" android:padding="3dp" android:text="General" android:textColor="#D1D5DB" android:textSize="11sp" />
+                <TextView android:id="@+id/tvDthRes" android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_marginStart="6dp" android:background="#1F2937" android:padding="3dp" android:text="1920X1080P" android:textColor="#93C5FD" android:textSize="11sp" />
             </LinearLayout>
+            <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="4dp" android:orientation="horizontal">
+                <TextView android:id="@+id/tvDthNow" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:text="NOW: Live" android:textColor="#FFFFFF" android:textSize="12sp" />
+                <TextView android:id="@+id/tvDthNowTime" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="--:--" android:textColor="#9CA3AF" android:textSize="11sp" />
+            </LinearLayout>
+            <ProgressBar android:id="@+id/pbDthProgress" style="?android:attr/progressBarStyleHorizontal" android:layout_width="match_parent" android:layout_height="4dp" android:layout_marginVertical="3dp" android:max="100" android:progress="45" />
+            <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="horizontal">
+                <TextView android:id="@+id/tvDthNext" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:text="NEXT: Upcoming" android:textColor="#9CA3AF" android:textSize="11sp" />
+                <TextView android:id="@+id/tvDthNextTime" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="--:--" android:textColor="#9CA3AF" android:textSize="11sp" />
+            </LinearLayout>
+        </LinearLayout>
+    </LinearLayout>
 
-            <LinearLayout
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="6dp"
-                android:orientation="horizontal">
+    <LinearLayout
+        android:id="@+id/guideOverlay"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:background="#E60B0F19"
+        android:orientation="vertical"
+        android:padding="14dp"
+        android:visibility="visible">
 
-                <TextView
-                    android:id="@+id/tvDthNow"
-                    android:layout_width="0dp"
-                    android:layout_height="wrap_content"
-                    android:layout_weight="1"
-                    android:ellipsize="end"
-                    android:maxLines="1"
-                    android:text="NOW: Live Broadcast"
-                    android:textColor="#FFFFFF"
-                    android:textSize="13sp" />
+        <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:gravity="center_vertical" android:orientation="horizontal">
+            <TextView android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="SparkleBox TV" android:textColor="#FFFFFF" android:textSize="18sp" android:textStyle="bold" />
+            <TextView android:id="@+id/tvChCount" android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_marginStart="8dp" android:background="#065F46" android:padding="4dp" android:text="0 CH" android:textColor="#A7F3D0" android:textSize="12sp" />
+            <TextView android:id="@+id/tvEpgBadge" android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_marginStart="6dp" android:background="#1E3A8A" android:padding="4dp" android:text="EPG" android:textColor="#BFDBFE" android:textSize="12sp" android:visibility="gone" />
+            <Button android:id="@+id/btnPlaylistSetup" android:layout_width="wrap_content" android:layout_height="36dp" android:layout_marginStart="10dp" android:backgroundTint="#E52D27" android:text="+ Playlist / EPG" android:textAllCaps="false" android:textColor="#FFFFFF" android:textSize="12sp" />
+            <Button android:id="@+id/btnNumpadTrigger" android:layout_width="wrap_content" android:layout_height="36dp" android:layout_marginStart="6dp" android:backgroundTint="#374151" android:text="123" android:textColor="#FFFFFF" android:textSize="12sp" />
+            <Button android:id="@+id/btnCloseGuide" android:layout_width="wrap_content" android:layout_height="36dp" android:layout_marginStart="6dp" android:backgroundTint="#374151" android:text="Fullscreen" android:textAllCaps="false" android:textColor="#FFFFFF" android:textSize="12sp" />
+        </LinearLayout>
 
-                <TextView
-                    android:id="@+id/tvDthNowTime"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:text="--:-- - --:--"
-                    android:textColor="#9CA3AF"
+        <EditText android:id="@+id/etSearch" android:layout_width="300dp" android:layout_height="40dp" android:layout_marginTop="8dp" android:background="#1F2937" android:hint="Search channel..." android:padding="8dp" android:textColor="#FFFFFF" android:textColorHint="#9CA3AF" android:textSize="13sp" />
+
+        <LinearLayout android:layout_width="match_parent" android:layout_height="0dp" android:layout_marginTop="8dp" android:layout_weight="1" android:orientation="horizontal">
+            <androidx.recyclerview.widget.RecyclerView android:id="@+id/rvCategories" android:layout_width="160dp" android:layout_height="match_parent" android:background="#111827" />
+            <androidx.recyclerview.widget.RecyclerView android:id="@+id/rvChannels" android:layout_width="0dp" android:layout_height="match_parent" android:layout_marginStart="8dp" android:layout_weight="1" />
+        </LinearLayout>
+    </LinearLayout>
+</FrameLayout>
