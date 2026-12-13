@@ -119,11 +119,17 @@ class MainActivity : AppCompatActivity() {
             WindowCompat.setDecorFitsSystemWindows(window, false)
             WindowInsetsControllerCompat(window, window.decorView).apply { hide(WindowInsetsCompat.Type.systemBars()); systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE }
 
-            playerView = fv<PlayerView>("playerView")?.apply { useController = false }
-            dthInfoBar = fv("dthInfoBar"); guideOverlay = fv("guideOverlay")
-            rvCategories = fv<RecyclerView>("rvCategories")?.apply { layoutManager = LinearLayoutManager(this@MainActivity) }
-            rvChannels = fv<RecyclerView>("rvChannels")?.apply { layoutManager = LinearLayoutManager(this@MainActivity) }
-            etSearch = fv("etSearch"); tvNumpadOsd = fv("tvNumpadOsd"); tvChCount = fv("tvChCount")
+            playerView = fv("playerView")
+            playerView?.useController = false
+            dthInfoBar = fv("dthInfoBar")
+            guideOverlay = fv("guideOverlay")
+            rvCategories = fv("rvCategories")
+            rvCategories?.layoutManager = LinearLayoutManager(this)
+            rvChannels = fv("rvChannels")
+            rvChannels?.layoutManager = LinearLayoutManager(this)
+            etSearch = fv("etSearch")
+            tvNumpadOsd = fv("tvNumpadOsd")
+            tvChCount = fv("tvChCount")
 
             fv<View>("btnPlaylistSetup")?.setOnClickListener { showSetupDialog() }
             fv<View>("btnNumpadTrigger")?.setOnClickListener { showNumpadDialog() }
@@ -219,14 +225,8 @@ class MainActivity : AppCompatActivity() {
             ch.referer?.let { reqProps["Referer"] = it }
             ch.cookie?.let { reqProps["Cookie"] = it }
 
-            val httpFactory = DefaultHttpDataSource.Factory()
-                .setUserAgent(ua)
-                .setAllowCrossProtocolRedirects(true)
-                .setDefaultRequestProperties(reqProps)
-
-            val mf = DefaultMediaSourceFactory(this).setDataSourceFactory(httpFactory).apply {
-                buildDrm(ch)?.let { d -> setDrmSessionManagerProvider { d } }
-            }
+            val httpFactory = DefaultHttpDataSource.Factory().setUserAgent(ua).setAllowCrossProtocolRedirects(true).setDefaultRequestProperties(reqProps)
+            val mf = DefaultMediaSourceFactory(this).setDataSourceFactory(httpFactory).apply { buildDrm(ch)?.let { d -> setDrmSessionManagerProvider { d } } }
             val mb = MediaItem.Builder().setUri(ch.url).apply {
                 if (ch.url.contains(".mpd", true)) setMimeType(MimeTypes.APPLICATION_MPD)
                 else if (ch.url.contains(".m3u8", true)) setMimeType(MimeTypes.APPLICATION_M3U8)
@@ -311,9 +311,8 @@ class MainActivity : AppCompatActivity() {
         if (k in KeyEvent.KEYCODE_0..KeyEvent.KEYCODE_9) { digitBuffer += (k - KeyEvent.KEYCODE_0); tvNumpadOsd?.text = digitBuffer; tvNumpadOsd?.visibility = View.VISIBLE; handler.removeCallbacks(commitDigitsRunnable); handler.postDelayed(commitDigitsRunnable, 1600); return true }
         if (k == KeyEvent.KEYCODE_BACK) { if (guideOverlay?.visibility == View.VISIBLE && currentChannel != null) { setGuideVisible(false); return true }; if (guideOverlay?.visibility != View.VISIBLE) { setGuideVisible(true); return true } }
         if ((k == KeyEvent.KEYCODE_DPAD_CENTER || k == KeyEvent.KEYCODE_ENTER) && guideOverlay?.visibility != View.VISIBLE) { if (dthInfoBar?.visibility == View.VISIBLE) setGuideVisible(true) else showDthBar(); return true }
-        return super.onKeyDown(k, e)
+                return super.onKeyDown(k, e)
     }
 
     override fun onDestroy() { super.onDestroy(); player?.release() }
 }
-
