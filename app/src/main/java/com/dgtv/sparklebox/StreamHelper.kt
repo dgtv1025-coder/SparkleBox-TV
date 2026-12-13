@@ -12,9 +12,11 @@ import androidx.media3.exoplayer.drm.FrameworkMediaDrm
 import androidx.media3.exoplayer.drm.LocalMediaDrmCallback
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import org.json.JSONObject
 import org.xmlpull.v1.XmlPullParser
 import org.xmlpull.v1.XmlPullParserFactory
 import java.io.StringReader
+import java.net.URLDecoder
 import java.text.SimpleDateFormat
 import java.util.*
 
@@ -46,13 +48,35 @@ object StreamHelper {
                 }
                 line.startsWith("#KODIPROP:inputstream.adaptive.license_key=", true) -> {
                     val kp = line.substringAfter("=").trim()
-                    if (kp.contains(":")) { keyId = kp.substringBefore(":").trim(); keySecret = kp.substringAfter(":").trim() }
+                    if (kp.contains(":")) {
+                        keyId = kp.substringBefore(":").trim()
+                        keySecret = kp.substringAfter(":").trim()
+                    } else if (kp.startsWith("{")) {
+                        runCatching {
+                            val kObj = JSONObject(kp).getJSONArray("keys").getJSONObject(0)
+                            keyId = kObj.getString("kid")
+                            keySecret = kObj.getString("k")
+                        }
+                    }
                 }
                 line.startsWith("#EXTVLCOPT:http-user-agent=", true) -> ua = line.substringAfter("=").trim()
                 line.startsWith("#EXTVLCOPT:http-referrer=", true) -> ref = line.substringAfter("=").trim()
                 !line.startsWith("#") && (line.startsWith("http://") || line.startsWith("https://")) -> {
                     if (title != null) {
-                        list.add(Channel(chNo, title, group, logo, tvgId, line.split("|")[0].trim(), keyId, keySecret, ua, ref))
+                        val pipeParts = line.split("|", limit = 2)
+                        val cleanUrl = pipeParts[0].trim()
+                        if (pipeParts.size > 1) {
+                            pipeParts[1].split("&").forEach { param ->
+                                val kv = param.split("=", limit = 2)
+                                if (kv.size == 2) {
+                                    val k = kv[0].trim().lowercase()
+                                    val v = runCatching { URLDecoder.decode(kv[1].trim(), "UTF-8") }.getOrDefault(kv[1].trim())
+                                    if (k == "user-agent") ua = v
+                                    if (k == "referer" || k == "referrer") ref = v
+                                }
+                            }
+                        }
+                        list.add(Channel(chNo, title, group, logo, tvgId, cleanUrl, keyId, keySecret, ua ?: "VLC/3.0.18 LibVLC/3.0.18", ref))
                         title = null
                     }
                 }
@@ -91,8 +115,8 @@ object StreamHelper {
     fun buildClearKeyDrm(ch: Channel): DefaultDrmSessionManager? {
         if (ch.clearKeyId.isNullOrEmpty() || ch.clearKeySecret.isNullOrEmpty()) return null
         return try {
-            val kid = Base64.encodeToString(hexBytes(ch.clearKeyId), Base64.URL_SAFE or Base64.NO_PADDING or Base64.NO_WRAP)
-            val key = Base64.encodeToString(hexBytes(ch.clearKeySecret), Base64.URL_SAFE or Base64.NO_PADDING or Base64.NO_WRAP)
+            val kid = toBase64Url(ch.clearKeyId)
+            val key = toBase64Url(ch.clearKeySecret)
             val json = """{"keys":[{"kty":"oct","k":"$key","kid":"$kid"}],"type":"temporary"}"""
             DefaultDrmSessionManager.Builder()
                 .setUuidAndExoMediaDrmProvider(C.CLEARKEY_UUID, FrameworkMediaDrm.DEFAULT_PROVIDER)
@@ -100,9 +124,14 @@ object StreamHelper {
         } catch (_: Exception) { null }
     }
 
-    private fun hexBytes(hex: String): ByteArray {
-        val c = hex.replace("-", "")
-        return ByteArray(c.length / 2) { i -> c.substring(i * 2, i * 2 + 2).toInt(16).toByte() }
+    private fun toBase64Url(input: String): String {
+        val c = input.replace("-", "").trim()
+        return if (c.length == 32 && c.all { it in '0'..'9' || it in 'a'..'f' || it in 'A'..'F' }) {
+            val bytes = ByteArray(16) { i -> c.substring(i * 2, i * 2 + 2).toInt(16).toByte() }
+            Base64.encodeToString(bytes, Base64.URL_SAFE or Base64.NO_PADDING or Base64.NO_WRAP)
+        } else {
+            input.replace("+", "-").replace("/", "_").replace("=", "")
+        }
     }
 
     fun bindEpgViews(act: Activity, ch: Channel, epgMap: Map<String, List<EpgProgram>>) {
