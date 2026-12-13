@@ -1,4 +1,4 @@
-package com.dgtv.sparkleboxtv
+package com.dgtv.sparklebox
 
 import android.net.Uri
 import android.os.Bundle
