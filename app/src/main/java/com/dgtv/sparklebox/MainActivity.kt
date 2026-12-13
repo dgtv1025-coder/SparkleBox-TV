@@ -310,4 +310,10 @@ class MainActivity : AppCompatActivity() {
     override fun onKeyDown(k: Int, e: KeyEvent?): Boolean {
         if (k in KeyEvent.KEYCODE_0..KeyEvent.KEYCODE_9) { digitBuffer += (k - KeyEvent.KEYCODE_0); tvNumpadOsd?.text = digitBuffer; tvNumpadOsd?.visibility = View.VISIBLE; handler.removeCallbacks(commitDigitsRunnable); handler.postDelayed(commitDigitsRunnable, 1600); return true }
         if (k == KeyEvent.KEYCODE_BACK) { if (guideOverlay?.visibility == View.VISIBLE && currentChannel != null) { setGuideVisible(false); return true }; if (guideOverlay?.visibility != View.VISIBLE) { setGuideVisible(true); return true } }
-        if ((k == KeyEvent.KEYCODE_DPAD_CENTER || k == KeyEvent.KEYCODE_ENTER) && guideOverlay?.visibility != View.VISIBLE) { if (dthInfoBar?.visibility == View.VISI
+        if ((k == KeyEvent.KEYCODE_DPAD_CENTER || k == KeyEvent.KEYCODE_ENTER) && guideOverlay?.visibility != View.VISIBLE) { if (dthInfoBar?.visibility == View.VISIBLE) setGuideVisible(true) else showDthBar(); return true }
+        return super.onKeyDown(k, e)
+    }
+
+    override fun onDestroy() { super.onDestroy(); player?.release() }
+}
+
