@@ -79,8 +79,11 @@ class MainActivity : AppCompatActivity() {
             ?: Toast.makeText(this, "Channel $target not found", Toast.LENGTH_SHORT).show()
     }
 
-    private fun fv(id: String): View? = resources.getIdentifier(id, "id", packageName).let { if (it != 0) findViewById(it) else null }
-    private fun st(id: String, v: String) { (fv(id) as? TextView)?.text = v }
+    private fun viewByName(id: String): View? {
+        val resId = resources.getIdentifier(id, "id", packageName)
+        return if (resId != 0) findViewById(resId) else null
+    }
+    private fun setTxt(id: String, v: String) { (viewByName(id) as? TextView)?.text = v }
 
     private fun customMap(): MutableMap<String, String> = mutableMapOf<String, String>().apply {
         runCatching { JSONObject(getSharedPreferences("sb_prefs", MODE_PRIVATE).getString("custom_ch_nos", "{}") ?: "{}").let { o -> o.keys().forEach { put(it, o.getString(it)) } } }
@@ -114,26 +117,25 @@ class MainActivity : AppCompatActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         try {
-            val layoutId = resources.getIdentifier("activity_main", "layout", packageName)
-            if (layoutId != 0) setContentView(layoutId)
+            setContentView(R.layout.activity_main)
             WindowCompat.setDecorFitsSystemWindows(window, false)
             WindowInsetsControllerCompat(window, window.decorView).apply { hide(WindowInsetsCompat.Type.systemBars()); systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE }
 
-            playerView = fv("playerView") as? PlayerView
+            playerView = findViewById(R.id.playerView)
             playerView?.useController = false
-            dthInfoBar = fv("dthInfoBar")
-            guideOverlay = fv("guideOverlay")
-            rvCategories = fv("rvCategories") as? RecyclerView
+            dthInfoBar = viewByName("dthInfoBar")
+            guideOverlay = viewByName("guideOverlay")
+            rvCategories = viewByName("rvCategories") as? RecyclerView
             rvCategories?.layoutManager = LinearLayoutManager(this)
-            rvChannels = fv("rvChannels") as? RecyclerView
+            rvChannels = viewByName("rvChannels") as? RecyclerView
             rvChannels?.layoutManager = LinearLayoutManager(this)
-            etSearch = fv("etSearch") as? EditText
-            tvNumpadOsd = fv("tvNumpadOsd") as? TextView
-            tvChCount = fv("tvChCount") as? TextView
+            etSearch = viewByName("etSearch") as? EditText
+            tvNumpadOsd = viewByName("tvNumpadOsd") as? TextView
+            tvChCount = viewByName("tvChCount") as? TextView
 
-            fv("btnPlaylistSetup")?.setOnClickListener { showSetupDialog() }
-            fv("btnNumpadTrigger")?.setOnClickListener { showNumpadDialog() }
-            fv("btnCloseGuide")?.setOnClickListener { setGuideVisible(false) }
+            viewByName("btnPlaylistSetup")?.setOnClickListener { showSetupDialog() }
+            viewByName("btnNumpadTrigger")?.setOnClickListener { showNumpadDialog() }
+            viewByName("btnCloseGuide")?.setOnClickListener { setGuideVisible(false) }
             playerView?.setOnClickListener { if (guideOverlay?.visibility == View.VISIBLE) setGuideVisible(false) else if (dthInfoBar?.visibility == View.VISIBLE) setGuideVisible(true) else showDthBar() }
             etSearch?.addTextChangedListener(object : TextWatcher {
                 override fun afterTextChanged(s: Editable?) = filterChannels()
@@ -194,7 +196,7 @@ class MainActivity : AppCompatActivity() {
         if (url.isEmpty()) return
         executor.execute {
             val parsed = StreamHelper.parseXmltv(url)
-            if (parsed.isNotEmpty()) handler.post { epgMap.clear(); epgMap.putAll(parsed); fv("tvEpgBadge")?.visibility = View.VISIBLE; filterChannels(); currentChannel?.let { updateDthBar(it) } }
+            if (parsed.isNotEmpty()) handler.post { epgMap.clear(); epgMap.putAll(parsed); viewByName("tvEpgBadge")?.visibility = View.VISIBLE; filterChannels(); currentChannel?.let { updateDthBar(it) } }
         }
     }
 
@@ -235,7 +237,7 @@ class MainActivity : AppCompatActivity() {
             player = ExoPlayer.Builder(this).setMediaSourceFactory(mf).build().also { exo ->
                 playerView?.player = exo; exo.setMediaItem(mb.build()); exo.prepare(); exo.playWhenReady = true
                 exo.addListener(object : Player.Listener {
-                    override fun onVideoSizeChanged(v: VideoSize) { if (v.width > 0) st("tvDthRes", "${v.width}X${v.height}P") }
+                    override fun onVideoSizeChanged(v: VideoSize) { if (v.width > 0) setTxt("tvDthRes", "${v.width}X${v.height}P") }
                     override fun onPlayerError(e: PlaybackException) { Toast.makeText(this@MainActivity, "Stream Error: ${e.errorCodeName} - ${e.cause?.message ?: e.message}", Toast.LENGTH_LONG).show() }
                 })
             }
@@ -246,9 +248,9 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun updateDthBar(ch: Channel) {
-        st("tvDthChNo", effChNo(ch).padStart(3, '0')); st("tvDthChName", ch.name); st("tvDthGroup", ch.group)
-        st("tvDthClock", SimpleDateFormat("hh:mm a", Locale.getDefault()).format(Date()))
-        (fv("ivDthLogo") as? ImageView)?.load(ch.logo) { crossfade(true) }
+        setTxt("tvDthChNo", effChNo(ch).padStart(3, '0')); setTxt("tvDthChName", ch.name); setTxt("tvDthGroup", ch.group)
+        setTxt("tvDthClock", SimpleDateFormat("hh:mm a", Locale.getDefault()).format(Date()))
+        (viewByName("ivDthLogo") as? ImageView)?.load(ch.logo) { crossfade(true) }
 
         val now = System.currentTimeMillis()
         val list = epgMap[ch.tvgId] ?: epgMap[ch.name] ?: emptyList()
@@ -256,15 +258,15 @@ class MainActivity : AppCompatActivity() {
         val fmt = SimpleDateFormat("HH:mm", Locale.getDefault())
         if (idx != -1) {
             val cur = list[idx]; val nxt = list.getOrNull(idx + 1)
-            st("tvDthNow", "NOW: ${cur.title}")
-            st("tvDthNowTime", "${fmt.format(Date(cur.start))} - ${fmt.format(Date(cur.stop))}")
-            (fv("pbDthProgress") as? ProgressBar)?.progress = (((now - cur.start).toFloat() / (cur.stop - cur.start).coerceAtLeast(1L)) * 100).toInt().coerceIn(5, 100)
-            st("tvDthNext", "NEXT: ${nxt?.title ?: "Scheduled Program"}")
-            st("tvDthNextTime", if (nxt != null) "${fmt.format(Date(nxt.start))} - ${fmt.format(Date(nxt.stop))}" else "--:-- - --:--")
+            setTxt("tvDthNow", "NOW: ${cur.title}")
+            setTxt("tvDthNowTime", "${fmt.format(Date(cur.start))} - ${fmt.format(Date(cur.stop))}")
+            (viewByName("pbDthProgress") as? ProgressBar)?.progress = (((now - cur.start).toFloat() / (cur.stop - cur.start).coerceAtLeast(1L)) * 100).toInt().coerceIn(5, 100)
+            setTxt("tvDthNext", "NEXT: ${nxt?.title ?: "Scheduled Program"}")
+            setTxt("tvDthNextTime", if (nxt != null) "${fmt.format(Date(nxt.start))} - ${fmt.format(Date(nxt.stop))}" else "--:-- - --:--")
         } else {
-            st("tvDthNow", "NOW: ${ch.name} Live"); st("tvDthNowTime", "--:-- - --:--")
-            (fv("pbDthProgress") as? ProgressBar)?.progress = 45
-            st("tvDthNext", "NEXT: Upcoming Broadcast"); st("tvDthNextTime", "--:-- - --:--")
+            setTxt("tvDthNow", "NOW: ${ch.name} Live"); setTxt("tvDthNowTime", "--:-- - --:--")
+            (viewByName("pbDthProgress") as? ProgressBar)?.progress = 45
+            setTxt("tvDthNext", "NEXT: Upcoming Broadcast"); setTxt("tvDthNextTime", "--:-- - --:--")
         }
         showDthBar()
     }
