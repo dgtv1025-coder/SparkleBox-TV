@@ -79,8 +79,8 @@ class MainActivity : AppCompatActivity() {
             ?: Toast.makeText(this, "Channel $target not found", Toast.LENGTH_SHORT).show()
     }
 
-    private fun <T : View> fv(id: String): T? = resources.getIdentifier(id, "id", packageName).let { if (it != 0) findViewById(it) else null }
-    private fun st(id: String, v: String) { fv<TextView>(id)?.text = v }
+    private fun fv(id: String): View? = resources.getIdentifier(id, "id", packageName).let { if (it != 0) findViewById(it) else null }
+    private fun st(id: String, v: String) { (fv(id) as? TextView)?.text = v }
 
     private fun customMap(): MutableMap<String, String> = mutableMapOf<String, String>().apply {
         runCatching { JSONObject(getSharedPreferences("sb_prefs", MODE_PRIVATE).getString("custom_ch_nos", "{}") ?: "{}").let { o -> o.keys().forEach { put(it, o.getString(it)) } } }
@@ -119,21 +119,21 @@ class MainActivity : AppCompatActivity() {
             WindowCompat.setDecorFitsSystemWindows(window, false)
             WindowInsetsControllerCompat(window, window.decorView).apply { hide(WindowInsetsCompat.Type.systemBars()); systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE }
 
-            playerView = fv("playerView")
+            playerView = fv("playerView") as? PlayerView
             playerView?.useController = false
             dthInfoBar = fv("dthInfoBar")
             guideOverlay = fv("guideOverlay")
-            rvCategories = fv("rvCategories")
+            rvCategories = fv("rvCategories") as? RecyclerView
             rvCategories?.layoutManager = LinearLayoutManager(this)
-            rvChannels = fv("rvChannels")
+            rvChannels = fv("rvChannels") as? RecyclerView
             rvChannels?.layoutManager = LinearLayoutManager(this)
-            etSearch = fv("etSearch")
-            tvNumpadOsd = fv("tvNumpadOsd")
-            tvChCount = fv("tvChCount")
+            etSearch = fv("etSearch") as? EditText
+            tvNumpadOsd = fv("tvNumpadOsd") as? TextView
+            tvChCount = fv("tvChCount") as? TextView
 
-            fv<View>("btnPlaylistSetup")?.setOnClickListener { showSetupDialog() }
-            fv<View>("btnNumpadTrigger")?.setOnClickListener { showNumpadDialog() }
-            fv<View>("btnCloseGuide")?.setOnClickListener { setGuideVisible(false) }
+            fv("btnPlaylistSetup")?.setOnClickListener { showSetupDialog() }
+            fv("btnNumpadTrigger")?.setOnClickListener { showNumpadDialog() }
+            fv("btnCloseGuide")?.setOnClickListener { setGuideVisible(false) }
             playerView?.setOnClickListener { if (guideOverlay?.visibility == View.VISIBLE) setGuideVisible(false) else if (dthInfoBar?.visibility == View.VISIBLE) setGuideVisible(true) else showDthBar() }
             etSearch?.addTextChangedListener(object : TextWatcher {
                 override fun afterTextChanged(s: Editable?) = filterChannels()
@@ -194,7 +194,7 @@ class MainActivity : AppCompatActivity() {
         if (url.isEmpty()) return
         executor.execute {
             val parsed = StreamHelper.parseXmltv(url)
-            if (parsed.isNotEmpty()) handler.post { epgMap.clear(); epgMap.putAll(parsed); fv<View>("tvEpgBadge")?.visibility = View.VISIBLE; filterChannels(); currentChannel?.let { updateDthBar(it) } }
+            if (parsed.isNotEmpty()) handler.post { epgMap.clear(); epgMap.putAll(parsed); fv("tvEpgBadge")?.visibility = View.VISIBLE; filterChannels(); currentChannel?.let { updateDthBar(it) } }
         }
     }
 
@@ -248,7 +248,7 @@ class MainActivity : AppCompatActivity() {
     private fun updateDthBar(ch: Channel) {
         st("tvDthChNo", effChNo(ch).padStart(3, '0')); st("tvDthChName", ch.name); st("tvDthGroup", ch.group)
         st("tvDthClock", SimpleDateFormat("hh:mm a", Locale.getDefault()).format(Date()))
-        fv<ImageView>("ivDthLogo")?.load(ch.logo) { crossfade(true) }
+        (fv("ivDthLogo") as? ImageView)?.load(ch.logo) { crossfade(true) }
 
         val now = System.currentTimeMillis()
         val list = epgMap[ch.tvgId] ?: epgMap[ch.name] ?: emptyList()
@@ -258,12 +258,12 @@ class MainActivity : AppCompatActivity() {
             val cur = list[idx]; val nxt = list.getOrNull(idx + 1)
             st("tvDthNow", "NOW: ${cur.title}")
             st("tvDthNowTime", "${fmt.format(Date(cur.start))} - ${fmt.format(Date(cur.stop))}")
-            fv<ProgressBar>("pbDthProgress")?.progress = (((now - cur.start).toFloat() / (cur.stop - cur.start).coerceAtLeast(1L)) * 100).toInt().coerceIn(5, 100)
+            (fv("pbDthProgress") as? ProgressBar)?.progress = (((now - cur.start).toFloat() / (cur.stop - cur.start).coerceAtLeast(1L)) * 100).toInt().coerceIn(5, 100)
             st("tvDthNext", "NEXT: ${nxt?.title ?: "Scheduled Program"}")
             st("tvDthNextTime", if (nxt != null) "${fmt.format(Date(nxt.start))} - ${fmt.format(Date(nxt.stop))}" else "--:-- - --:--")
         } else {
             st("tvDthNow", "NOW: ${ch.name} Live"); st("tvDthNowTime", "--:-- - --:--")
-            fv<ProgressBar>("pbDthProgress")?.progress = 45
+            (fv("pbDthProgress") as? ProgressBar)?.progress = 45
             st("tvDthNext", "NEXT: Upcoming Broadcast"); st("tvDthNextTime", "--:-- - --:--")
         }
         showDthBar()
@@ -311,7 +311,7 @@ class MainActivity : AppCompatActivity() {
         if (k in KeyEvent.KEYCODE_0..KeyEvent.KEYCODE_9) { digitBuffer += (k - KeyEvent.KEYCODE_0); tvNumpadOsd?.text = digitBuffer; tvNumpadOsd?.visibility = View.VISIBLE; handler.removeCallbacks(commitDigitsRunnable); handler.postDelayed(commitDigitsRunnable, 1600); return true }
         if (k == KeyEvent.KEYCODE_BACK) { if (guideOverlay?.visibility == View.VISIBLE && currentChannel != null) { setGuideVisible(false); return true }; if (guideOverlay?.visibility != View.VISIBLE) { setGuideVisible(true); return true } }
         if ((k == KeyEvent.KEYCODE_DPAD_CENTER || k == KeyEvent.KEYCODE_ENTER) && guideOverlay?.visibility != View.VISIBLE) { if (dthInfoBar?.visibility == View.VISIBLE) setGuideVisible(true) else showDthBar(); return true }
-                return super.onKeyDown(k, e)
+        return super.onKeyDown(k, e)
     }
 
     override fun onDestroy() { super.onDestroy(); player?.release() }
