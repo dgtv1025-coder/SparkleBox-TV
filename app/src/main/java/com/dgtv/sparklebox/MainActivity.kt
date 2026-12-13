@@ -261,8 +261,12 @@ class MainActivity : AppCompatActivity() {
     }
 
     @OptIn(UnstableApi::class)
-    private fun sparkleDataSourceFactory(ch: Channel): DataSource.Factory {
-        val ua = ch.userAgent ?: "plaYtv/7.1.3 (Linux;Android 13) ExoPlayerLib/2.11.7"
+    private fun sparkleDataSourceFactory(ch: Channel, altHostMode: Boolean = false): DataSource.Factory {
+        val ua = if (altHostMode) {
+            "Mozilla/5.0 (Linux; Android 13; SM-S918B) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Mobile Safari/537.36"
+        } else {
+            ch.userAgent ?: "plaYtv/7.1.3 (Linux;Android 13) ExoPlayerLib/2.11.7"
+        }
         val baseFactory = DefaultHttpDataSource.Factory()
             .setUserAgent(ua)
             .setAllowCrossProtocolRedirects(true)
@@ -274,8 +278,15 @@ class MainActivity : AppCompatActivity() {
             object : DataSource {
                 override fun addTransferListener(tl: TransferListener) = ds.addTransferListener(tl)
                 override fun open(dataSpec: DataSpec): Long {
+                    val host = dataSpec.uri.host ?: ""
+                    val scheme = dataSpec.uri.scheme ?: "https"
                     val headers = mutableMapOf<String, String>("Accept" to "*/*", "Connection" to "keep-alive")
-                    ch.referer?.let { headers["Referer"] = it }
+                    if (altHostMode && host.isNotEmpty()) {
+                        headers["Referer"] = "$scheme://$host/"
+                        headers["Origin"] = "$scheme://$host"
+                    } else {
+                        ch.referer?.takeIf { it.isNotEmpty() }?.let { headers["Referer"] = it }
+                    }
                     val cookieParts = mutableListOf<String>()
                     ch.cookie?.takeIf { it.isNotEmpty() }?.let { cookieParts.add(it) }
                     if (sharedCookies.isNotEmpty()) cookieParts.add(sharedCookies.entries.joinToString("; ") { "${it.key}=${it.value}" })
@@ -298,7 +309,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     @OptIn(UnstableApi::class)
-    private fun playChannel(ch: Channel, closeGuide: Boolean) {
+    private fun playChannel(ch: Channel, closeGuide: Boolean, forcedMime: String? = null, altHostMode: Boolean = false) {
         try {
             currentChannel = ch; player?.release()
             val rf = DefaultRenderersFactory(this)
@@ -306,19 +317,33 @@ class MainActivity : AppCompatActivity() {
                 .setMediaCodecSelector(MediaCodecSelector.DEFAULT)
 
             val mf = DefaultMediaSourceFactory(this)
-                .setDataSourceFactory(sparkleDataSourceFactory(ch))
+                .setDataSourceFactory(sparkleDataSourceFactory(ch, altHostMode))
                 .apply { buildDrm(ch)?.let { d -> setDrmSessionManagerProvider { d } } }
 
-            val mb = MediaItem.Builder().setUri(ch.url).apply {
-                if (ch.url.contains(".m3u8", true)) setMimeType(MimeTypes.APPLICATION_M3U8)
-                else if (ch.url.contains(".mpd", true)) setMimeType(MimeTypes.APPLICATION_MPD)
+            val mime = forcedMime ?: when {
+                ch.url.contains(".m3u8", true) -> MimeTypes.APPLICATION_M3U8
+                ch.url.contains(".mpd", true) -> MimeTypes.APPLICATION_MPD
+                else -> null
             }
+            val mb = MediaItem.Builder().setUri(ch.url).apply { mime?.let { setMimeType(it) } }
 
             player = ExoPlayer.Builder(this, rf).setMediaSourceFactory(mf).build().also { exo ->
                 playerView?.player = exo; exo.setMediaItem(mb.build()); exo.prepare(); exo.playWhenReady = true
                 exo.addListener(object : Player.Listener {
                     override fun onVideoSizeChanged(v: VideoSize) { if (v.width > 0) setTxt("tvDthRes", "${v.width}X${v.height}P") }
                     override fun onPlayerError(e: PlaybackException) {
+                        if (e.errorCode == PlaybackException.ERROR_CODE_PARSING_CONTAINER_UNSUPPORTED && forcedMime == null) {
+                            playChannel(ch, false, MimeTypes.APPLICATION_M3U8, altHostMode)
+                            return
+                        }
+                        if (e.errorCode == PlaybackException.ERROR_CODE_PARSING_CONTAINER_UNSUPPORTED && forcedMime == MimeTypes.APPLICATION_M3U8) {
+                            playChannel(ch, false, MimeTypes.APPLICATION_MPD, altHostMode)
+                            return
+                        }
+                        if (e.errorCode == PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS && !altHostMode) {
+                            playChannel(ch, false, forcedMime, true)
+                            return
+                        }
                         val httpErr = (e.cause as? HttpDataSource.InvalidResponseCodeException)?.let { "HTTP ${it.responseCode} (${it.dataSpec.uri.host})" }
                         val detail = httpErr ?: "${e.errorCodeName}: ${e.cause?.message ?: e.message}"
                         Toast.makeText(this@MainActivity, "Stream Error: $detail", Toast.LENGTH_LONG).show()
@@ -343,10 +368,10 @@ class MainActivity : AppCompatActivity() {
         if (idx != -1) {
             val cur = list[idx]; val nxt = list.getOrNull(idx + 1)
             setTxt("tvDthNow", "NOW: ${cur.title}")
-            setTxt("tvDthNowTime", "${fmt.format(Date(cur.start))} - ${fmt.format(Date(cur.stop))}")
+            setTxt("tvDthNowTime", "${fmt.format(Date(cur.start))} -${fmt.format(Date(cur.stop))}")
             (viewByName("pbDthProgress") as? ProgressBar)?.progress = (((now - cur.start).toFloat() / (cur.stop - cur.start).coerceAtLeast(1L)) * 100).toInt().coerceIn(5, 100)
             setTxt("tvDthNext", "NEXT: ${nxt?.title ?: "Scheduled Program"}")
-            setTxt("tvDthNextTime", if (nxt != null) "${fmt.format(Date(nxt.start))} - ${fmt.format(Date(nxt.stop))}" else "--:-- - --:--")
+            setTxt("tvDthNextTime", if (nxt != null) "${fmt.format(Date(nxt.start))} -${fmt.format(Date(nxt.stop))}" else "--:-- - --:--")
         } else {
             setTxt("tvDthNow", "NOW: ${ch.name} Live"); setTxt("tvDthNowTime", "--:-- - --:--")
             (viewByName("pbDthProgress") as? ProgressBar)?.progress = 45
@@ -382,7 +407,7 @@ class MainActivity : AppCompatActivity() {
                 val ch = filteredChannels[pos]
                 h.itemView.findViewById<TextView>(android.R.id.text1).text = effChNo(ch)
                 val now = epgMap[ch.tvgId]?.firstOrNull { it.start <= System.currentTimeMillis() && it.stop > System.currentTimeMillis() }?.title
-                h.itemView.findViewById<TextView>(android.R.id.text2).text = if (now != null) "${ch.name}  •  $now" else ch.name
+                h.itemView.findViewById<TextView>(android.R.id.text2).text = if (now != null) "${ch.name}  •$now" else ch.name
                 h.itemView.setOnClickListener { playChannel(ch, true) }; h.itemView.setOnLongClickListener { showChMenu(ch); true }
             }
         }
@@ -402,3 +427,4 @@ class MainActivity : AppCompatActivity() {
 
     override fun onDestroy() { super.onDestroy(); player?.release() }
 }
+
