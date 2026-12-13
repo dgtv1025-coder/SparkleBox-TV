@@ -18,6 +18,7 @@ import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import androidx.media3.common.MediaItem
+import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.VideoSize
 import androidx.media3.datasource.okhttp.OkHttpDataSource
@@ -32,12 +33,12 @@ import okhttp3.Request
 import java.text.SimpleDateFormat
 import java.util.*
 import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 
 data class Channel(
-    val chNo: String, val name: String, val group: String,
-    val logo: String, val tvgId: String, val url: String,
-    val clearKeyId: String? = null, val clearKeySecret: String? = null,
-    val userAgent: String? = null, val referer: String? = null
+    val chNo: String, val name: String, val group: String, val logo: String,
+    val tvgId: String, val url: String, val clearKeyId: String? = null,
+    val clearKeySecret: String? = null, val userAgent: String? = null, val referer: String? = null
 )
 
 data class EpgProgram(val start: Long, val stop: Long, val title: String)
@@ -45,14 +46,13 @@ data class EpgProgram(val start: Long, val stop: Long, val title: String)
 class MainActivity : AppCompatActivity() {
 
     private lateinit var playerView: PlayerView
-    private lateinit var guideOverlay: LinearLayout
-    private lateinit var touchControls: LinearLayout
-    private lateinit var dthInfoBar: LinearLayout
+    private lateinit var dthInfoBar: View
+    private lateinit var guideOverlay: View
     private lateinit var rvCategories: RecyclerView
     private lateinit var rvChannels: RecyclerView
-    private lateinit var tvChCount: TextView
-    private lateinit var tvNumpadOsd: TextView
     private lateinit var etSearch: EditText
+    private lateinit var tvNumpadOsd: TextView
+    private lateinit var tvChCount: TextView
 
     private var player: ExoPlayer? = null
     private val allChannels = mutableListOf<Channel>()
@@ -60,26 +60,29 @@ class MainActivity : AppCompatActivity() {
     private var categories = listOf("All")
     private var selectedCategory = "All"
     private var currentChannel: Channel? = null
-    private val epgMap = mutableMapOf<String, MutableList<EpgProgram>>()
+    private val epgMap = mutableMapOf<String, List<EpgProgram>>()
 
     private val handler = Handler(Looper.getMainLooper())
     private val executor = Executors.newSingleThreadExecutor()
     private var digitBuffer = ""
-
     private val hideDthRunnable = Runnable { dthInfoBar.visibility = View.GONE }
     private val commitDigitsRunnable = Runnable {
-        tvNumpadOsd.visibility = View.GONE
-        val target = digitBuffer
+        val target = digitBuffer.trimStart('0').ifEmpty { "0" }
         digitBuffer = ""
-        allChannels.find { it.chNo == target }?.let { playChannel(it, true) }
+        tvNumpadOsd.visibility = View.GONE
+        allChannels.find { it.chNo == target || it.chNo.padStart(3, '0') == target.padStart(3, '0') }?.let {
+            playChannel(it, true)
+        } ?: Toast.makeText(this, "Channel $target not found", Toast.LENGTH_SHORT).show()
     }
 
-    private val pickM3uLauncher = registerForActivityResult(ActivityResultContracts.GetContent()) { uri: Uri? ->
+    private val pickM3uFile = registerForActivityResult(ActivityResultContracts.GetContent()) { uri: Uri? ->
         uri?.let {
-            val text = contentResolver.openInputStream(it)?.bufferedReader()?.use { r -> r.readText() } ?: ""
-            if (text.isNotEmpty()) {
-                getSharedPreferences("sb_prefs", MODE_PRIVATE).edit().putString("m3u_raw", text).apply()
-                loadParsedM3u(text)
+            runCatching {
+                val text = contentResolver.openInputStream(it)?.bufferedReader()?.use { r -> r.readText() } ?: ""
+                if (text.contains("#EXTINF")) {
+                    getSharedPreferences("sb_prefs", MODE_PRIVATE).edit().putString("cached_m3u", text).apply()
+                    loadParsedM3u(text)
+                } else Toast.makeText(this, "Invalid M3U File", Toast.LENGTH_SHORT).show()
             }
         }
     }
@@ -87,29 +90,23 @@ class MainActivity : AppCompatActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_main)
-        WindowCompat.setDecorFitsSystemWindows(window, false)
-        WindowInsetsControllerCompat(window, window.decorView).apply {
-            hide(WindowInsetsCompat.Type.systemBars())
-            systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
-        }
+        hideSystemBars()
 
         playerView = findViewById(R.id.playerView)
-        guideOverlay = findViewById(R.id.guideOverlay)
-        touchControls = findViewById(R.id.touchControls)
         dthInfoBar = findViewById(R.id.dthInfoBar)
+        guideOverlay = findViewById(R.id.guideOverlay)
         rvCategories = findViewById(R.id.rvCategories)
         rvChannels = findViewById(R.id.rvChannels)
-        tvChCount = findViewById(R.id.tvChCount)
-        tvNumpadOsd = findViewById(R.id.tvNumpadOsd)
         etSearch = findViewById(R.id.etSearch)
+        tvNumpadOsd = findViewById(R.id.tvNumpadOsd)
+        tvChCount = findViewById(R.id.tvChCount)
 
         rvCategories.layoutManager = LinearLayoutManager(this)
         rvChannels.layoutManager = LinearLayoutManager(this)
 
-        findViewById<Button>(R.id.btnSetup).setOnClickListener { showSetupDialog() }
-        findViewById<Button>(R.id.btnFullscreen).setOnClickListener { setGuideVisible(false) }
-        findViewById<Button>(R.id.btnOpenGuide).setOnClickListener { setGuideVisible(true) }
-        findViewById<Button>(R.id.btnNumpad).setOnClickListener { showNumpadDialog() }
+        findViewById<View>(R.id.btnPlaylistSetup).setOnClickListener { showSetupDialog() }
+        findViewById<View>(R.id.btnNumpadTrigger).setOnClickListener { showNumpadDialog() }
+        findViewById<View>(R.id.btnCloseGuide).setOnClickListener { setGuideVisible(false) }
 
         playerView.setOnClickListener {
             if (guideOverlay.visibility == View.VISIBLE) setGuideVisible(false)
@@ -123,50 +120,33 @@ class MainActivity : AppCompatActivity() {
             override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {}
         })
 
-        handler.post(object : Runnable {
-            override fun run() {
-                findViewById<TextView>(R.id.tvDthClock).text = SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date())
-                handler.postDelayed(this, 5000)
-            }
-        })
-
-        val prefs = getSharedPreferences("sb_prefs", MODE_PRIVATE)
-        val savedM3u = prefs.getString("m3u_raw", null)
-        val savedEpgUrl = prefs.getString("epg_url", null)
-        if (!savedM3u.isNullOrEmpty()) {
-            loadParsedM3u(savedM3u)
-            if (!savedEpgUrl.isNullOrEmpty()) fetchEpg(savedEpgUrl)
-        } else showSetupDialog()
+        setupAdapters()
+        loadSavedOrPrompt()
     }
 
-    private fun setGuideVisible(visible: Boolean) {
-        val params = playerView.layoutParams as FrameLayout.LayoutParams
-        val d = resources.displayMetrics.density
-        if (visible) {
-            guideOverlay.visibility = View.VISIBLE
-            touchControls.visibility = View.GONE
-            dthInfoBar.visibility = View.GONE
-            params.width = (210 * d).toInt()
-            params.height = (118 * d).toInt()
-            params.gravity = Gravity.TOP or Gravity.END
-            params.setMargins(0, (8 * d).toInt(), (10 * d).toInt(), 0)
-        } else {
-            guideOverlay.visibility = View.GONE
-            touchControls.visibility = View.VISIBLE
-            params.width = ViewGroup.LayoutParams.MATCH_PARENT
-            params.height = ViewGroup.LayoutParams.MATCH_PARENT
-            params.gravity = Gravity.CENTER
-            params.setMargins(0, 0, 0, 0)
-            showDthBar()
+    private fun hideSystemBars() {
+        WindowCompat.setDecorFitsSystemWindows(window, false)
+        WindowInsetsControllerCompat(window, window.decorView).apply {
+            hide(WindowInsetsCompat.Type.systemBars())
+            systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
         }
-        playerView.layoutParams = params
+    }
+
+    private fun loadSavedOrPrompt() {
+        val prefs = getSharedPreferences("sb_prefs", MODE_PRIVATE)
+        val cached = prefs.getString("cached_m3u", null)
+        val m3uUrl = prefs.getString("m3u_url", null)
+        val epgUrl = prefs.getString("epg_url", null)
+        if (!cached.isNullOrEmpty()) loadParsedM3u(cached)
+        if (!m3uUrl.isNullOrEmpty()) fetchM3u(m3uUrl) else if (cached.isNullOrEmpty()) showSetupDialog()
+        if (!epgUrl.isNullOrEmpty()) fetchEpg(epgUrl)
     }
 
     private fun showSetupDialog() {
         val prefs = getSharedPreferences("sb_prefs", MODE_PRIVATE)
-        val layout = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(40, 24, 40, 12) }
+        val layout = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(48, 24, 48, 12) }
         val etM3u = EditText(this).apply { hint = "M3U URL"; setText(prefs.getString("m3u_url", "https://iptv-org.github.io/iptv/countries/in.m3u")) }
-        val btnLocal = Button(this).apply { text = "Pick Local .m3u File"; setOnClickListener { pickM3uLauncher.launch("*/*") } }
+        val btnLocal = Button(this).apply { text = "Pick Local .m3u File"; setOnClickListener { pickM3uFile.launch("*/*") } }
         val etEpg = EditText(this).apply { hint = "XMLTV EPG URL (Optional)"; setText(prefs.getString("epg_url", "")) }
         layout.addView(etM3u); layout.addView(btnLocal); layout.addView(etEpg)
 
@@ -175,24 +155,25 @@ class MainActivity : AppCompatActivity() {
                 val url = etM3u.text.toString().trim()
                 val epg = etEpg.text.toString().trim()
                 prefs.edit().putString("m3u_url", url).putString("epg_url", epg).apply()
-                if (url.isNotEmpty()) fetchM3u(url)
-                if (epg.isNotEmpty()) fetchEpg(epg)
+                fetchM3u(url)
+                fetchEpg(epg)
             }.setNegativeButton("Cancel", null).show()
     }
 
     private fun fetchM3u(url: String) {
-        Toast.makeText(this, "Fetching M3U...", Toast.LENGTH_SHORT).show()
+        if (url.isEmpty()) return
+        Toast.makeText(this, "Syncing Channels...", Toast.LENGTH_SHORT).show()
         executor.execute {
             try {
-                val req = Request.Builder().url(url).header("User-Agent", "Mozilla/5.0").build()
-                val body = OkHttpClient().newCall(req).execute().body?.string() ?: ""
+                val req = Request.Builder().url(url).header("User-Agent", "VLC/3.0.18 LibVLC/3.0.18").build()
+                val body = OkHttpClient.Builder().followRedirects(true).followSslRedirects(true).build().newCall(req).execute().body?.string() ?: ""
                 handler.post {
                     if (body.contains("#EXTINF")) {
-                        getSharedPreferences("sb_prefs", MODE_PRIVATE).edit().putString("m3u_raw", body).apply()
+                        getSharedPreferences("sb_prefs", MODE_PRIVATE).edit().putString("cached_m3u", body).apply()
                         loadParsedM3u(body)
-                    } else Toast.makeText(this, "Invalid M3U (0 CH)", Toast.LENGTH_LONG).show()
+                    } else Toast.makeText(this, "Invalid M3U (0 CH)", Toast.LENGTH_SHORT).show()
                 }
-            } catch (e: Exception) { handler.post { Toast.makeText(this, "Error: ${e.message}", Toast.LENGTH_LONG).show() } }
+            } catch (e: Exception) { handler.post { Toast.makeText(this, "M3U Error: ${e.message}", Toast.LENGTH_SHORT).show() } }
         }
     }
 
@@ -200,9 +181,9 @@ class MainActivity : AppCompatActivity() {
         allChannels.clear()
         allChannels.addAll(StreamHelper.parseM3u(raw))
         tvChCount.text = "${allChannels.size} CH"
-        categories = listOf("All") + allChannels.map { it.group }.distinct().sorted()
+        categories = listOf("All") + allChannels.map { it.group }.distinct()
         selectedCategory = "All"
-        setupAdapters()
+        rvCategories.adapter?.notifyDataSetChanged()
         filterChannels()
         if (allChannels.isNotEmpty() && currentChannel == null) playChannel(allChannels[0], false)
     }
@@ -213,7 +194,7 @@ class MainActivity : AppCompatActivity() {
             if (parsed.isNotEmpty()) {
                 handler.post {
                     epgMap.clear(); epgMap.putAll(parsed)
-                    findViewById<TextView>(R.id.tvDthEpgSrc).text = "📅 XMLTV Loaded"
+                    findViewById<TextView>(R.id.tvEpgBadge).visibility = View.VISIBLE
                     filterChannels()
                     currentChannel?.let { updateDthBar(it) }
                 }
@@ -224,9 +205,15 @@ class MainActivity : AppCompatActivity() {
     private fun playChannel(ch: Channel, closeGuide: Boolean) {
         currentChannel = ch
         player?.release()
-        val headers = mutableMapOf("User-Agent" to (ch.userAgent ?: "Mozilla/5.0"))
+        val headers = mutableMapOf("User-Agent" to (ch.userAgent ?: "VLC/3.0.18 LibVLC/3.0.18"))
         ch.referer?.let { headers["Referer"] = it }
-        val httpFactory = OkHttpDataSource.Factory(OkHttpClient()).setDefaultRequestProperties(headers)
+        val okClient = OkHttpClient.Builder()
+            .followRedirects(true)
+            .followSslRedirects(true)
+            .connectTimeout(15, TimeUnit.SECONDS)
+            .readTimeout(15, TimeUnit.SECONDS)
+            .build()
+        val httpFactory = OkHttpDataSource.Factory(okClient).setDefaultRequestProperties(headers)
         val mediaFactory = DefaultMediaSourceFactory(this).setDataSourceFactory(httpFactory)
         StreamHelper.buildClearKeyDrm(ch)?.let { drm -> mediaFactory.setDrmSessionManagerProvider { drm } }
 
@@ -238,6 +225,9 @@ class MainActivity : AppCompatActivity() {
                 override fun onVideoSizeChanged(v: VideoSize) {
                     if (v.width > 0) findViewById<TextView>(R.id.tvDthRes).text = "${v.width}X${v.height}P"
                 }
+                override fun onPlayerError(error: PlaybackException) {
+                    Toast.makeText(this@MainActivity, "Stream Error: ${error.errorCodeName} - ${error.cause?.message ?: error.message}", Toast.LENGTH_LONG).show()
+                }
             })
         }
         updateDthBar(ch)
@@ -245,10 +235,13 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun updateDthBar(ch: Channel) {
-        findViewById<TextView>(R.id.tvDthChNum).text = ch.chNo
+        findViewById<TextView>(R.id.tvDthChNo).text = ch.chNo.padStart(3, '0')
         findViewById<TextView>(R.id.tvDthChName).text = ch.name
-        findViewById<ImageView>(R.id.ivDthLogo).load(ch.logo)
+        findViewById<TextView>(R.id.tvDthGroup).text = ch.group
+        findViewById<TextView>(R.id.tvDthClock).text = SimpleDateFormat("hh:mm a", Locale.getDefault()).format(Date())
+        findViewById<ImageView>(R.id.ivDthLogo).load(ch.logo) { crossfade(true) }
         StreamHelper.bindEpgViews(this, ch, epgMap)
+        showDthBar()
     }
 
     private fun showDthBar() {
@@ -257,10 +250,15 @@ class MainActivity : AppCompatActivity() {
         handler.postDelayed(hideDthRunnable, 6000)
     }
 
+    private fun setGuideVisible(show: Boolean) {
+        guideOverlay.visibility = if (show) View.VISIBLE else View.GONE
+        if (show) { rvChannels.requestFocus(); handler.removeCallbacks(hideDthRunnable); dthInfoBar.visibility = View.GONE }
+    }
+
     private fun setupAdapters() {
         rvCategories.adapter = object : RecyclerView.Adapter<RecyclerView.ViewHolder>() {
             override fun onCreateViewHolder(p: ViewGroup, t: Int) = object : RecyclerView.ViewHolder(
-                TextView(p.context).apply { setPadding(24, 20, 24, 20); textSize = 13f; isFocusable = true
+                TextView(p.context).apply { setPadding(28, 20, 20, 20); textSize = 13f; isFocusable = true
                     layoutParams = ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT) }
             ) {}
             override fun getItemCount() = categories.size
@@ -326,4 +324,3 @@ class MainActivity : AppCompatActivity() {
 
     override fun onDestroy() { super.onDestroy(); player?.release() }
 }
-
