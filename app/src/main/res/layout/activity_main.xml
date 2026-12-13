@@ -27,7 +27,7 @@
             android:layout_height="wrap_content"
             android:focusable="true"
             android:focusableInTouchMode="true"
-            android:text="Playlist khali hai — apni playlist add karein"
+            android:text="Playlist URL set karein"
             android:textColor="#FFFFFF"
             android:textSize="18sp"
             android:textStyle="bold" />
@@ -40,7 +40,7 @@
             android:focusable="true"
             android:focusableInTouchMode="true"
             android:maxLines="2"
-            android:text="EPG: Koi channel loaded nahi hai"
+            android:text="EPG: Koi program loaded nahi hai"
             android:textColor="#F3F4F6"
             android:textSize="18sp"
             android:textStyle="bold" />
@@ -57,7 +57,7 @@
                 android:layout_height="wrap_content"
                 android:focusable="true"
                 android:focusableInTouchMode="true"
-                android:text="Prev (Up)"
+                android:text="Prev"
                 android:textSize="16sp"
                 android:textStyle="bold" />
 
@@ -68,7 +68,18 @@
                 android:layout_marginStart="12dp"
                 android:focusable="true"
                 android:focusableInTouchMode="true"
-                android:text="Next (Down)"
+                android:text="Next"
+                android:textSize="16sp"
+                android:textStyle="bold" />
+
+            <Button
+                android:id="@+id/btnPlaylistUrl"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="12dp"
+                android:focusable="true"
+                android:focusableInTouchMode="true"
+                android:text="Playlist URL"
                 android:textSize="16sp"
                 android:textStyle="bold" />
         </LinearLayout>
