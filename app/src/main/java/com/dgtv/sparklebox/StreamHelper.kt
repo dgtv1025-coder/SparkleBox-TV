@@ -12,6 +12,7 @@ import androidx.media3.exoplayer.drm.FrameworkMediaDrm
 import androidx.media3.exoplayer.drm.LocalMediaDrmCallback
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import org.json.JSONArray
 import org.json.JSONObject
 import org.xmlpull.v1.XmlPullParser
 import org.xmlpull.v1.XmlPullParserFactory
@@ -27,6 +28,7 @@ object StreamHelper {
         val lines = raw.replace("\uFEFF", "").split(Regex("\\r\\n|\\r|\\n"))
         var title: String? = null; var group = "Uncategorized"; var logo = ""; var tvgId = ""; var chNo = ""
         var keyId: String? = null; var keySecret: String? = null; var ua: String? = null; var ref: String? = null
+        var cookie: String? = null
 
         val grpRx = Regex("""group-title="([^"]*)"""", RegexOption.IGNORE_CASE)
         val logoRx = Regex("""tvg-logo="([^"]*)"""", RegexOption.IGNORE_CASE)
@@ -44,13 +46,13 @@ object StreamHelper {
                     logo = logoRx.find(line)?.groupValues?.get(1)?.trim() ?: ""
                     tvgId = idRx.find(line)?.groupValues?.get(1)?.trim()?.ifEmpty { title!! } ?: title!!
                     chNo = noRx.find(line)?.groupValues?.get(1)?.trim()?.ifEmpty { "${list.size + 1}" } ?: "${list.size + 1}"
-                    keyId = null; keySecret = null; ua = null; ref = null
+                    keyId = null; keySecret = null; ua = null; ref = null; cookie = null
                 }
                 line.startsWith("#KODIPROP:inputstream.adaptive.license_key=", true) -> {
                     val kp = line.substringAfter("=").trim()
                     if (kp.contains(":")) {
-                        keyId = kp.substringBefore(":").trim()
-                        keySecret = kp.substringAfter(":").trim()
+                        keyId = kp
+                        keySecret = "MULTI"
                     } else if (kp.startsWith("{")) {
                         runCatching {
                             val kObj = JSONObject(kp).getJSONArray("keys").getJSONObject(0)
@@ -61,22 +63,40 @@ object StreamHelper {
                 }
                 line.startsWith("#EXTVLCOPT:http-user-agent=", true) -> ua = line.substringAfter("=").trim()
                 line.startsWith("#EXTVLCOPT:http-referrer=", true) -> ref = line.substringAfter("=").trim()
-                !line.startsWith("#") && (line.startsWith("http://") || line.startsWith("https://")) -> {
+                line.startsWith("#EXTHTTP:", true) -> {
+                    runCatching {
+                        val obj = JSONObject(line.substringAfter(":").trim())
+                        if (obj.has("cookie")) cookie = obj.getString("cookie")
+                        if (obj.has("Cookie")) cookie = obj.getString("Cookie")
+                        if (obj.has("user-agent")) ua = obj.getString("user-agent")
+                    }
+                }
+                !line.startsWith("#") && (line.startsWith("http://", true) || line.startsWith("https://", true)) -> {
                     if (title != null) {
-                        val pipeParts = line.split("|", limit = 2)
-                        val cleanUrl = pipeParts[0].trim()
-                        if (pipeParts.size > 1) {
-                            pipeParts[1].split("&").forEach { param ->
+                        val pipeIdx = line.indexOf('|')
+                        val rawBase = if (pipeIdx != -1) line.substring(0, pipeIdx).trim() else line.trim()
+                        val cleanUrl = if (rawBase.endsWith("?")) rawBase.dropLast(1) else rawBase
+
+                        if (pipeIdx != -1) {
+                            val paramsPart = line.substring(pipeIdx + 1)
+                            paramsPart.split("&").forEach { param ->
                                 val kv = param.split("=", limit = 2)
                                 if (kv.size == 2) {
                                     val k = kv[0].trim().lowercase()
                                     val v = runCatching { URLDecoder.decode(kv[1].trim(), "UTF-8") }.getOrDefault(kv[1].trim())
-                                    if (k == "user-agent") ua = v
-                                    if (k == "referer" || k == "referrer") ref = v
+                                    when (k) {
+                                        "user-agent" -> ua = v
+                                        "referer", "referrer" -> ref = v
+                                        "cookie" -> cookie = v
+                                        "drmlicense" -> {
+                                            keyId = v
+                                            keySecret = "MULTI"
+                                        }
+                                    }
                                 }
                             }
                         }
-                        list.add(Channel(chNo, title, group, logo, tvgId, cleanUrl, keyId, keySecret, ua ?: "VLC/3.0.18 LibVLC/3.0.18", ref))
+                        list.add(Channel(chNo, title, group, logo, tvgId, cleanUrl, keyId, keySecret, ua ?: "plaYtv/7.1.3 (Linux;Android 13) ExoPlayerLib/2.11.7", ref, cookie))
                         title = null
                     }
                 }
@@ -113,11 +133,25 @@ object StreamHelper {
 
     @OptIn(UnstableApi::class)
     fun buildClearKeyDrm(ch: Channel): DefaultDrmSessionManager? {
-        if (ch.clearKeyId.isNullOrEmpty() || ch.clearKeySecret.isNullOrEmpty()) return null
+        if (ch.clearKeyId.isNullOrEmpty()) return null
         return try {
-            val kid = toBase64Url(ch.clearKeyId)
-            val key = toBase64Url(ch.clearKeySecret)
-            val json = """{"keys":[{"kty":"oct","k":"$key","kid":"$kid"}],"type":"temporary"}"""
+            val keysArr = JSONArray()
+            if (ch.clearKeySecret == "MULTI" || ch.clearKeyId.contains(":")) {
+                ch.clearKeyId.split(",").forEach { pair ->
+                    val parts = pair.trim().split(":")
+                    if (parts.size == 2) {
+                        val kid = toBase64Url(parts[0])
+                        val key = toBase64Url(parts[1])
+                        keysArr.put(JSONObject().put("kty", "oct").put("k", key).put("kid", kid))
+                    }
+                }
+            } else if (!ch.clearKeySecret.isNullOrEmpty()) {
+                val kid = toBase64Url(ch.clearKeyId)
+                val key = toBase64Url(ch.clearKeySecret)
+                keysArr.put(JSONObject().put("kty", "oct").put("k", key).put("kid", kid))
+            }
+            if (keysArr.length() == 0) return null
+            val json = JSONObject().put("keys", keysArr).put("type", "temporary").toString()
             DefaultDrmSessionManager.Builder()
                 .setUuidAndExoMediaDrmProvider(C.CLEARKEY_UUID, FrameworkMediaDrm.DEFAULT_PROVIDER)
                 .build(LocalMediaDrmCallback(json.toByteArray()))
