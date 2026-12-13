@@ -140,7 +140,6 @@ class MainActivity : AppCompatActivity() {
             override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {}
         })
 
-        // Clock update loop
         handler.post(object : Runnable {
             override fun run() {
                 val timeStr = SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date())
@@ -149,7 +148,6 @@ class MainActivity : AppCompatActivity() {
             }
         })
 
-        // Restore saved playlist & EPG
         val prefs = getSharedPreferences("sb_prefs", MODE_PRIVATE)
         val savedM3u = prefs.getString("m3u_raw", null)
         val savedEpgUrl = prefs.getString("epg_url", null)
@@ -368,7 +366,6 @@ class MainActivity : AppCompatActivity() {
         val httpFactory = OkHttpDataSource.Factory(OkHttpClient()).setDefaultRequestProperties(headers)
         val mediaSourceFactory = DefaultMediaSourceFactory(this).setDataSourceFactory(httpFactory)
 
-        // Attach ClearKey DRM if #KODIPROP keyId:keySecret is present
         if (!ch.clearKeyId.isNullOrEmpty() && !ch.clearKeySecret.isNullOrEmpty()) {
             try {
                 val kidB64 = hexToBase64Url(ch.clearKeyId)
@@ -448,4 +445,6 @@ class MainActivity : AppCompatActivity() {
             override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): RecyclerView.ViewHolder {
                 val tv = TextView(parent.context).apply {
                     setPadding(24, 20, 24, 20)
-          
+                    textSize = 13f
+                    isFocusable = true
+                    layoutParams = ViewGroup.LayoutParams(ViewGroup.LayoutPa
