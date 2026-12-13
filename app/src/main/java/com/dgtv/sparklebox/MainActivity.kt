@@ -75,6 +75,11 @@ class MainActivity : AppCompatActivity() {
         } ?: Toast.makeText(this, "Channel $target not found", Toast.LENGTH_SHORT).show()
     }
 
+    private fun safeText(idName: String, value: String) {
+        val resId = resources.getIdentifier(idName, "id", packageName)
+        if (resId != 0) findViewById<TextView>(resId)?.text = value
+    }
+
     private val pickM3uFile = registerForActivityResult(ActivityResultContracts.GetContent()) { uri: Uri? ->
         uri?.let {
             runCatching {
@@ -194,7 +199,8 @@ class MainActivity : AppCompatActivity() {
             if (parsed.isNotEmpty()) {
                 handler.post {
                     epgMap.clear(); epgMap.putAll(parsed)
-                    findViewById<TextView>(R.id.tvEpgBadge).visibility = View.VISIBLE
+                    val badgeId = resources.getIdentifier("tvEpgBadge", "id", packageName)
+                    if (badgeId != 0) findViewById<View>(badgeId)?.visibility = View.VISIBLE
                     filterChannels()
                     currentChannel?.let { updateDthBar(it) }
                 }
@@ -223,7 +229,7 @@ class MainActivity : AppCompatActivity() {
             exo.prepare(); exo.playWhenReady = true
             exo.addListener(object : Player.Listener {
                 override fun onVideoSizeChanged(v: VideoSize) {
-                    if (v.width > 0) findViewById<TextView>(R.id.tvDthRes).text = "${v.width}X${v.height}P"
+                    if (v.width > 0) safeText("tvDthRes", "${v.width}X${v.height}P")
                 }
                 override fun onPlayerError(error: PlaybackException) {
                     Toast.makeText(this@MainActivity, "Stream Error: ${error.errorCodeName} - ${error.cause?.message ?: error.message}", Toast.LENGTH_LONG).show()
@@ -235,12 +241,13 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun updateDthBar(ch: Channel) {
-        findViewById<TextView>(R.id.tvDthChNo).text = ch.chNo.padStart(3, '0')
-        findViewById<TextView>(R.id.tvDthChName).text = ch.name
-        findViewById<TextView>(R.id.tvDthGroup).text = ch.group
-        findViewById<TextView>(R.id.tvDthClock).text = SimpleDateFormat("hh:mm a", Locale.getDefault()).format(Date())
-        findViewById<ImageView>(R.id.ivDthLogo).load(ch.logo) { crossfade(true) }
-        StreamHelper.bindEpgViews(this, ch, epgMap)
+        safeText("tvDthChNo", ch.chNo.padStart(3, '0'))
+        safeText("tvDthChName", ch.name)
+        safeText("tvDthGroup", ch.group)
+        safeText("tvDthClock", SimpleDateFormat("hh:mm a", Locale.getDefault()).format(Date()))
+        val logoId = resources.getIdentifier("ivDthLogo", "id", packageName)
+        if (logoId != 0) findViewById<ImageView>(logoId)?.load(ch.logo) { crossfade(true) }
+        runCatching { StreamHelper.bindEpgViews(this, ch, epgMap) }
         showDthBar()
     }
 
