@@ -283,4 +283,47 @@ class MainActivity : AppCompatActivity() {
             override fun onCreateViewHolder(p: ViewGroup, t: Int): RecyclerView.ViewHolder {
                 val row = LinearLayout(p.context).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
                     setPadding(20, 18, 20, 18); isFocusable = true
-                    layoutParams = ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.
+                    layoutParams = ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT) }
+                row.addView(TextView(p.context).apply { id = android.R.id.text1; setBackgroundColor(0xFFE52D27.toInt()); setTextColor(0xFFFFFFFF.toInt()); setPadding(12, 4, 12, 4); textSize = 11f })
+                row.addView(TextView(p.context).apply { id = android.R.id.text2; setTextColor(0xFFFFFFFF.toInt()); setPadding(20, 0, 0, 0); textSize = 14f })
+                return object : RecyclerView.ViewHolder(row) {}
+            }
+            override fun getItemCount() = filteredChannels.size
+            override fun onBindViewHolder(h: RecyclerView.ViewHolder, pos: Int) {
+                val ch = filteredChannels[pos]
+                h.itemView.findViewById<TextView>(android.R.id.text1).text = ch.chNo
+                val nowProg = epgMap[ch.tvgId]?.firstOrNull { it.start <= System.currentTimeMillis() && it.stop > System.currentTimeMillis() }?.title
+                h.itemView.findViewById<TextView>(android.R.id.text2).text = if (nowProg != null) "${ch.name}  •  $nowProg" else ch.name
+                h.itemView.setOnClickListener { playChannel(ch, true) }
+            }
+        }
+    }
+
+    private fun showNumpadDialog() {
+        val et = EditText(this).apply { hint = "Channel number"; inputType = android.text.InputType.TYPE_CLASS_NUMBER }
+        AlertDialog.Builder(this).setTitle("Jump to Channel").setView(et)
+            .setPositiveButton("Go") { _, _ -> allChannels.find { it.chNo == et.text.toString().trim() }?.let { playChannel(it, true) } }
+            .setNegativeButton("Cancel", null).show()
+    }
+
+    override fun onKeyDown(keyCode: Int, event: KeyEvent?): Boolean {
+        if (keyCode in KeyEvent.KEYCODE_0..KeyEvent.KEYCODE_9) {
+            digitBuffer += (keyCode - KeyEvent.KEYCODE_0).toString()
+            tvNumpadOsd.text = digitBuffer; tvNumpadOsd.visibility = View.VISIBLE
+            handler.removeCallbacks(commitDigitsRunnable); handler.postDelayed(commitDigitsRunnable, 1600)
+            return true
+        }
+        if (keyCode == KeyEvent.KEYCODE_BACK) {
+            if (guideOverlay.visibility == View.VISIBLE && currentChannel != null) { setGuideVisible(false); return true }
+            if (guideOverlay.visibility != View.VISIBLE) { setGuideVisible(true); return true }
+        }
+        if ((keyCode == KeyEvent.KEYCODE_DPAD_CENTER || keyCode == KeyEvent.KEYCODE_ENTER) && guideOverlay.visibility != View.VISIBLE) {
+            if (dthInfoBar.visibility == View.VISIBLE) setGuideVisible(true) else showDthBar()
+            return true
+        }
+        return super.onKeyDown(keyCode, event)
+    }
+
+    override fun onDestroy() { super.onDestroy(); player?.release() }
+}
+
