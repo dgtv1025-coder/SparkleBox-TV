@@ -40,7 +40,8 @@ import java.util.concurrent.TimeUnit
 data class Channel(
     val chNo: String, val name: String, val group: String, val logo: String,
     val tvgId: String, val url: String, val clearKeyId: String? = null,
-    val clearKeySecret: String? = null, val userAgent: String? = null, val referer: String? = null
+    val clearKeySecret: String? = null, val userAgent: String? = null,
+    val referer: String? = null, val cookie: String? = null
 )
 
 data class EpgProgram(val start: Long, val stop: Long, val title: String)
@@ -180,6 +181,7 @@ class MainActivity : AppCompatActivity() {
         hideSystemBars()
 
         playerView = findView("playerView")
+        playerView?.useController = false
         dthInfoBar = findView("dthInfoBar")
         guideOverlay = findView("guideOverlay")
         rvCategories = findView("rvCategories")
@@ -252,7 +254,7 @@ class MainActivity : AppCompatActivity() {
         Toast.makeText(this, "Syncing Channels...", Toast.LENGTH_SHORT).show()
         executor.execute {
             try {
-                val req = Request.Builder().url(url).header("User-Agent", "VLC/3.0.18 LibVLC/3.0.18").build()
+                val req = Request.Builder().url(url).header("User-Agent", "plaYtv/7.1.3 (Linux;Android 13) ExoPlayerLib/2.11.7").build()
                 val body = OkHttpClient.Builder().followRedirects(true).followSslRedirects(true).build().newCall(req).execute().body?.string() ?: ""
                 handler.post {
                     if (body.contains("#EXTINF")) {
@@ -293,8 +295,9 @@ class MainActivity : AppCompatActivity() {
     private fun playChannel(ch: Channel, closeGuide: Boolean) {
         currentChannel = ch
         player?.release()
-        val headers = mutableMapOf("User-Agent" to (ch.userAgent ?: "VLC/3.0.18 LibVLC/3.0.18"))
+        val headers = mutableMapOf("User-Agent" to (ch.userAgent ?: "plaYtv/7.1.3 (Linux;Android 13) ExoPlayerLib/2.11.7"))
         ch.referer?.let { headers["Referer"] = it }
+        ch.cookie?.let { headers["Cookie"] = it }
         val okClient = OkHttpClient.Builder()
             .followRedirects(true)
             .followSslRedirects(true)
