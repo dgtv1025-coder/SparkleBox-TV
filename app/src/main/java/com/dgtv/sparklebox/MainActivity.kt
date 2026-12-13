@@ -7,28 +7,21 @@ import android.os.Handler
 import android.os.Looper
 import android.text.Editable
 import android.text.TextWatcher
-import android.util.Base64
 import android.view.Gravity
 import android.view.KeyEvent
 import android.view.View
 import android.view.ViewGroup
 import android.widget.*
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.annotation.OptIn
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
-import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.Player
 import androidx.media3.common.VideoSize
-import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
-import androidx.media3.exoplayer.drm.DefaultDrmSessionManager
-import androidx.media3.exoplayer.drm.FrameworkMediaDrm
-import androidx.media3.exoplayer.drm.LocalMediaDrmCallback
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.ui.PlayerView
 import androidx.recyclerview.widget.LinearLayoutManager
@@ -36,24 +29,15 @@ import androidx.recyclerview.widget.RecyclerView
 import coil.load
 import okhttp3.OkHttpClient
 import okhttp3.Request
-import org.xmlpull.v1.XmlPullParser
-import org.xmlpull.v1.XmlPullParserFactory
-import java.io.StringReader
 import java.text.SimpleDateFormat
 import java.util.*
 import java.util.concurrent.Executors
 
 data class Channel(
-    val chNo: String,
-    val name: String,
-    val group: String,
-    val logo: String,
-    val tvgId: String,
-    val url: String,
-    val clearKeyId: String? = null,
-    val clearKeySecret: String? = null,
-    val userAgent: String? = null,
-    val referer: String? = null
+    val chNo: String, val name: String, val group: String,
+    val logo: String, val tvgId: String, val url: String,
+    val clearKeyId: String? = null, val clearKeySecret: String? = null,
+    val userAgent: String? = null, val referer: String? = null
 )
 
 data class EpgProgram(val start: Long, val stop: Long, val title: String)
@@ -87,8 +71,7 @@ class MainActivity : AppCompatActivity() {
         tvNumpadOsd.visibility = View.GONE
         val target = digitBuffer
         digitBuffer = ""
-        val found = allChannels.find { it.chNo == target }
-        if (found != null) playChannel(found, closeGuide = true)
+        allChannels.find { it.chNo == target }?.let { playChannel(it, true) }
     }
 
     private val pickM3uLauncher = registerForActivityResult(ActivityResultContracts.GetContent()) { uri: Uri? ->
@@ -96,7 +79,7 @@ class MainActivity : AppCompatActivity() {
             val text = contentResolver.openInputStream(it)?.bufferedReader()?.use { r -> r.readText() } ?: ""
             if (text.isNotEmpty()) {
                 getSharedPreferences("sb_prefs", MODE_PRIVATE).edit().putString("m3u_raw", text).apply()
-                parseM3u(text)
+                loadParsedM3u(text)
             }
         }
     }
@@ -104,7 +87,11 @@ class MainActivity : AppCompatActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_main)
-        hideSystemUI()
+        WindowCompat.setDecorFitsSystemWindows(window, false)
+        WindowInsetsControllerCompat(window, window.decorView).apply {
+            hide(WindowInsetsCompat.Type.systemBars())
+            systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+        }
 
         playerView = findViewById(R.id.playerView)
         guideOverlay = findViewById(R.id.guideOverlay)
@@ -125,13 +112,9 @@ class MainActivity : AppCompatActivity() {
         findViewById<Button>(R.id.btnNumpad).setOnClickListener { showNumpadDialog() }
 
         playerView.setOnClickListener {
-            if (guideOverlay.visibility == View.VISIBLE) {
-                setGuideVisible(false)
-            } else if (dthInfoBar.visibility == View.VISIBLE) {
-                setGuideVisible(true)
-            } else {
-                showDthBar()
-            }
+            if (guideOverlay.visibility == View.VISIBLE) setGuideVisible(false)
+            else if (dthInfoBar.visibility == View.VISIBLE) setGuideVisible(true)
+            else showDthBar()
         }
 
         etSearch.addTextChangedListener(object : TextWatcher {
@@ -142,8 +125,7 @@ class MainActivity : AppCompatActivity() {
 
         handler.post(object : Runnable {
             override fun run() {
-                val timeStr = SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date())
-                findViewById<TextView>(R.id.tvDthClock).text = timeStr
+                findViewById<TextView>(R.id.tvDthClock).text = SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date())
                 handler.postDelayed(this, 5000)
             }
         })
@@ -152,32 +134,22 @@ class MainActivity : AppCompatActivity() {
         val savedM3u = prefs.getString("m3u_raw", null)
         val savedEpgUrl = prefs.getString("epg_url", null)
         if (!savedM3u.isNullOrEmpty()) {
-            parseM3u(savedM3u)
-            if (!savedEpgUrl.isNullOrEmpty()) loadEpgFromUrl(savedEpgUrl)
-        } else {
-            showSetupDialog()
-        }
-    }
-
-    private fun hideSystemUI() {
-        WindowCompat.setDecorFitsSystemWindows(window, false)
-        WindowInsetsControllerCompat(window, window.decorView).let { ctrl ->
-            ctrl.hide(WindowInsetsCompat.Type.systemBars())
-            ctrl.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
-        }
+            loadParsedM3u(savedM3u)
+            if (!savedEpgUrl.isNullOrEmpty()) fetchEpg(savedEpgUrl)
+        } else showSetupDialog()
     }
 
     private fun setGuideVisible(visible: Boolean) {
         val params = playerView.layoutParams as FrameLayout.LayoutParams
+        val d = resources.displayMetrics.density
         if (visible) {
             guideOverlay.visibility = View.VISIBLE
             touchControls.visibility = View.GONE
             dthInfoBar.visibility = View.GONE
-            val density = resources.displayMetrics.density
-            params.width = (210 * density).toInt()
-            params.height = (118 * density).toInt()
+            params.width = (210 * d).toInt()
+            params.height = (118 * d).toInt()
             params.gravity = Gravity.TOP or Gravity.END
-            params.setMargins(0, (8 * density).toInt(), (10 * density).toInt(), 0)
+            params.setMargins(0, (8 * d).toInt(), (10 * d).toInt(), 0)
         } else {
             guideOverlay.visibility = View.GONE
             touchControls.visibility = View.VISIBLE
@@ -192,246 +164,91 @@ class MainActivity : AppCompatActivity() {
 
     private fun showSetupDialog() {
         val prefs = getSharedPreferences("sb_prefs", MODE_PRIVATE)
-        val layout = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(40, 24, 40, 12)
-        }
-        val etM3u = EditText(this).apply {
-            hint = "M3U Playlist URL"
-            setText(prefs.getString("m3u_url", "https://iptv-org.github.io/iptv/countries/in.m3u"))
-        }
-        val btnPickLocal = Button(this).apply {
-            text = "Pick Local .m3u File"
-            setOnClickListener { pickM3uLauncher.launch("*/*") }
-        }
-        val etEpg = EditText(this).apply {
-            hint = "XMLTV EPG URL (Optional)"
-            setText(prefs.getString("epg_url", ""))
-        }
-        layout.addView(etM3u)
-        layout.addView(btnPickLocal)
-        layout.addView(etEpg)
+        val layout = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(40, 24, 40, 12) }
+        val etM3u = EditText(this).apply { hint = "M3U URL"; setText(prefs.getString("m3u_url", "https://iptv-org.github.io/iptv/countries/in.m3u")) }
+        val btnLocal = Button(this).apply { text = "Pick Local .m3u File"; setOnClickListener { pickM3uLauncher.launch("*/*") } }
+        val etEpg = EditText(this).apply { hint = "XMLTV EPG URL (Optional)"; setText(prefs.getString("epg_url", "")) }
+        layout.addView(etM3u); layout.addView(btnLocal); layout.addView(etEpg)
 
-        AlertDialog.Builder(this)
-            .setTitle("Playlist & EPG Source")
-            .setView(layout)
+        AlertDialog.Builder(this).setTitle("Playlist & EPG").setView(layout)
             .setPositiveButton("Load") { _, _ ->
                 val url = etM3u.text.toString().trim()
                 val epg = etEpg.text.toString().trim()
                 prefs.edit().putString("m3u_url", url).putString("epg_url", epg).apply()
-                if (url.isNotEmpty()) loadM3uFromUrl(url)
-                if (epg.isNotEmpty()) loadEpgFromUrl(epg)
-            }
-            .setNegativeButton("Cancel", null)
-            .show()
+                if (url.isNotEmpty()) fetchM3u(url)
+                if (epg.isNotEmpty()) fetchEpg(epg)
+            }.setNegativeButton("Cancel", null).show()
     }
 
-    private fun loadM3uFromUrl(url: String) {
+    private fun fetchM3u(url: String) {
         Toast.makeText(this, "Fetching M3U...", Toast.LENGTH_SHORT).show()
         executor.execute {
             try {
-                val client = OkHttpClient()
-                val req = Request.Builder().url(url)
-                    .header("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64)")
-                    .build()
-                val body = client.newCall(req).execute().body?.string() ?: ""
+                val req = Request.Builder().url(url).header("User-Agent", "Mozilla/5.0").build()
+                val body = OkHttpClient().newCall(req).execute().body?.string() ?: ""
                 handler.post {
                     if (body.contains("#EXTINF")) {
                         getSharedPreferences("sb_prefs", MODE_PRIVATE).edit().putString("m3u_raw", body).apply()
-                        parseM3u(body)
-                    } else {
-                        Toast.makeText(this, "Invalid M3U response (0 CH)", Toast.LENGTH_LONG).show()
-                    }
+                        loadParsedM3u(body)
+                    } else Toast.makeText(this, "Invalid M3U (0 CH)", Toast.LENGTH_LONG).show()
                 }
-            } catch (e: Exception) {
-                handler.post { Toast.makeText(this, "Error: ${e.message}", Toast.LENGTH_LONG).show() }
-            }
+            } catch (e: Exception) { handler.post { Toast.makeText(this, "Error: ${e.message}", Toast.LENGTH_LONG).show() } }
         }
     }
 
-    private fun parseM3u(raw: String) {
-        val lines = raw.replace("\uFEFF", "").split(Regex("\\r\\n|\\r|\\n"))
+    private fun loadParsedM3u(raw: String) {
         allChannels.clear()
-
-        var title: String? = null
-        var group = "Uncategorized"
-        var logo = ""
-        var tvgId = ""
-        var chNo = ""
-        var keyId: String? = null
-        var keySecret: String? = null
-        var ua: String? = null
-        var ref: String? = null
-
-        val grpRegex = Regex("""group-title="([^"]*)"""", RegexOption.IGNORE_CASE)
-        val logoRegex = Regex("""tvg-logo="([^"]*)"""", RegexOption.IGNORE_CASE)
-        val idRegex = Regex("""tvg-id="([^"]*)"""", RegexOption.IGNORE_CASE)
-        val chnoRegex = Regex("""tvg-chno="([^"]*)"""", RegexOption.IGNORE_CASE)
-
-        for (rawLine in lines) {
-            val line = rawLine.trim()
-            if (line.isEmpty()) continue
-
-            when {
-                line.startsWith("#EXTINF:") -> {
-                    val comma = line.lastIndexOf(',')
-                    title = if (comma != -1) line.substring(comma + 1).trim() else "Channel ${allChannels.size + 1}"
-                    group = grpRegex.find(line)?.groupValues?.get(1)?.trim()?.ifEmpty { "Uncategorized" } ?: "Uncategorized"
-                    logo = logoRegex.find(line)?.groupValues?.get(1)?.trim() ?: ""
-                    tvgId = idRegex.find(line)?.groupValues?.get(1)?.trim()?.ifEmpty { title!! } ?: title!!
-                    chNo = chnoRegex.find(line)?.groupValues?.get(1)?.trim()?.ifEmpty { "${allChannels.size + 1}" } ?: "${allChannels.size + 1}"
-                    keyId = null; keySecret = null; ua = null; ref = null
-                }
-                line.startsWith("#KODIPROP:inputstream.adaptive.license_key=", ignoreCase = true) -> {
-                    val keyPair = line.substringAfter("=").trim()
-                    if (keyPair.contains(":")) {
-                        keyId = keyPair.substringBefore(":").trim()
-                        keySecret = keyPair.substringAfter(":").trim()
-                    }
-                }
-                line.startsWith("#EXTVLCOPT:http-user-agent=", ignoreCase = true) -> {
-                    ua = line.substringAfter("=").trim()
-                }
-                line.startsWith("#EXTVLCOPT:http-referrer=", ignoreCase = true) -> {
-                    ref = line.substringAfter("=").trim()
-                }
-                !line.startsWith("#") && (line.startsWith("http://") || line.startsWith("https://")) -> {
-                    if (title != null) {
-                        val parts = line.split("|")
-                        val streamUrl = parts[0].trim()
-                        allChannels.add(Channel(chNo, title, group, logo, tvgId, streamUrl, keyId, keySecret, ua, ref))
-                        title = null
-                    }
-                }
-            }
-        }
-
+        allChannels.addAll(StreamHelper.parseM3u(raw))
         tvChCount.text = "${allChannels.size} CH"
-        val groups = allChannels.map { it.group }.distinct().sorted()
-        categories = listOf("All") + groups
+        categories = listOf("All") + allChannels.map { it.group }.distinct().sorted()
         selectedCategory = "All"
-        setupCategoryAdapter()
+        setupAdapters()
         filterChannels()
-
-        if (allChannels.isNotEmpty() && currentChannel == null) {
-            playChannel(allChannels[0], closeGuide = false)
-        }
+        if (allChannels.isNotEmpty() && currentChannel == null) playChannel(allChannels[0], false)
     }
 
-    private fun loadEpgFromUrl(url: String) {
+    private fun fetchEpg(url: String) {
         executor.execute {
-            try {
-                val xml = OkHttpClient().newCall(Request.Builder().url(url).build()).execute().body?.string() ?: return@execute
-                val factory = XmlPullParserFactory.newInstance()
-                val parser = factory.newPullParser()
-                parser.setInput(StringReader(xml))
-
-                val fmt = SimpleDateFormat("yyyyMMddHHmmss Z", Locale.US)
-                var event = parser.eventType
-                var curCh = ""; var curStart = 0L; var curStop = 0L; var curTitle = ""
-
-                while (event != XmlPullParser.END_DOCUMENT) {
-                    if (event == XmlPullParser.START_TAG) {
-                        when (parser.name) {
-                            "programme" -> {
-                                curCh = parser.getAttributeValue(null, "channel") ?: ""
-                                curStart = runCatching { fmt.parse(parser.getAttributeValue(null, "start"))?.time ?: 0L }.getOrDefault(0L)
-                                curStop = runCatching { fmt.parse(parser.getAttributeValue(null, "stop"))?.time ?: 0L }.getOrDefault(0L)
-                            }
-                            "title" -> curTitle = parser.nextText()
-                        }
-                    } else if (event == XmlPullParser.END_TAG && parser.name == "programme" && curCh.isNotEmpty()) {
-                        epgMap.getOrPut(curCh) { mutableListOf() }.add(EpgProgram(curStart, curStop, curTitle))
-                    }
-                    event = parser.next()
-                }
+            val parsed = StreamHelper.parseXmltv(url)
+            if (parsed.isNotEmpty()) {
                 handler.post {
+                    epgMap.clear(); epgMap.putAll(parsed)
                     findViewById<TextView>(R.id.tvDthEpgSrc).text = "📅 XMLTV Loaded"
                     filterChannels()
                     currentChannel?.let { updateDthBar(it) }
                 }
-            } catch (_: Exception) {}
+            }
         }
     }
 
-    @OptIn(UnstableApi::class)
     private fun playChannel(ch: Channel, closeGuide: Boolean) {
         currentChannel = ch
         player?.release()
-
-        val headers = mutableMapOf<String, String>()
-        headers["User-Agent"] = ch.userAgent ?: "Mozilla/5.0 (Windows NT 10.0; Win64; x64)"
+        val headers = mutableMapOf("User-Agent" to (ch.userAgent ?: "Mozilla/5.0"))
         ch.referer?.let { headers["Referer"] = it }
-
         val httpFactory = OkHttpDataSource.Factory(OkHttpClient()).setDefaultRequestProperties(headers)
-        val mediaSourceFactory = DefaultMediaSourceFactory(this).setDataSourceFactory(httpFactory)
+        val mediaFactory = DefaultMediaSourceFactory(this).setDataSourceFactory(httpFactory)
+        StreamHelper.buildClearKeyDrm(ch)?.let { drm -> mediaFactory.setDrmSessionManagerProvider { drm } }
 
-        if (!ch.clearKeyId.isNullOrEmpty() && !ch.clearKeySecret.isNullOrEmpty()) {
-            try {
-                val kidB64 = hexToBase64Url(ch.clearKeyId)
-                val keyB64 = hexToBase64Url(ch.clearKeySecret)
-                val json = """{"keys":[{"kty":"oct","k":"$keyB64","kid":"$kidB64"}],"type":"temporary"}"""
-                val drmCallback = LocalMediaDrmCallback(json.toByteArray())
-                val drmManager = DefaultDrmSessionManager.Builder()
-                    .setUuidAndExoMediaDrmProvider(C.CLEARKEY_UUID, FrameworkMediaDrm.DEFAULT_PROVIDER)
-                    .build(drmCallback)
-                mediaSourceFactory.setDrmSessionManagerProvider { drmManager }
-            } catch (_: Exception) {}
+        player = ExoPlayer.Builder(this).setMediaSourceFactory(mediaFactory).build().also { exo ->
+            playerView.player = exo
+            exo.setMediaItem(MediaItem.fromUri(ch.url))
+            exo.prepare(); exo.playWhenReady = true
+            exo.addListener(object : Player.Listener {
+                override fun onVideoSizeChanged(v: VideoSize) {
+                    if (v.width > 0) findViewById<TextView>(R.id.tvDthRes).text = "${v.width}X${v.height}P"
+                }
+            })
         }
-
-        player = ExoPlayer.Builder(this)
-            .setMediaSourceFactory(mediaSourceFactory)
-            .build().also { exo ->
-                playerView.player = exo
-                exo.setMediaItem(MediaItem.fromUri(ch.url))
-                exo.prepare()
-                exo.playWhenReady = true
-                exo.addListener(object : Player.Listener {
-                    override fun onVideoSizeChanged(videoSize: VideoSize) {
-                        if (videoSize.width > 0 && videoSize.height > 0) {
-                            findViewById<TextView>(R.id.tvDthRes).text = "${videoSize.width}X${videoSize.height}P"
-                        }
-                    }
-                })
-            }
-
         updateDthBar(ch)
         if (closeGuide) setGuideVisible(false)
-    }
-
-    private fun hexToBase64Url(hex: String): String {
-        val clean = hex.replace("-", "")
-        val bytes = ByteArray(clean.length / 2) { i -> clean.substring(i * 2, i * 2 + 2).toInt(16).toByte() }
-        return Base64.encodeToString(bytes, Base64.URL_SAFE or Base64.NO_PADDING or Base64.NO_WRAP)
     }
 
     private fun updateDthBar(ch: Channel) {
         findViewById<TextView>(R.id.tvDthChNum).text = ch.chNo
         findViewById<TextView>(R.id.tvDthChName).text = ch.name
         findViewById<ImageView>(R.id.ivDthLogo).load(ch.logo)
-
-        val now = System.currentTimeMillis()
-        val list = epgMap[ch.tvgId] ?: epgMap[ch.name] ?: emptyList()
-        val idx = list.indexOfFirst { it.start <= now && it.stop > now }
-        val fmt = SimpleDateFormat("HH:mm", Locale.getDefault())
-
-        if (idx != -1) {
-            val cur = list[idx]
-            findViewById<TextView>(R.id.tvDthNow).text = "NOW: ${cur.title}"
-            findViewById<TextView>(R.id.tvDthNowTime).text = "${fmt.format(Date(cur.start))} - ${fmt.format(Date(cur.stop))}"
-            val pct = (((now - cur.start).toFloat() / (cur.stop - cur.start).coerceAtLeast(1L)) * 100).toInt().coerceIn(5, 100)
-            findViewById<ProgressBar>(R.id.pbDthProgress).progress = pct
-
-            val nxt = list.getOrNull(idx + 1)
-            findViewById<TextView>(R.id.tvDthNext).text = "NEXT: ${nxt?.title ?: "Scheduled Program"}"
-            findViewById<TextView>(R.id.tvDthNextTime).text = if (nxt != null) "${fmt.format(Date(nxt.start))} - ${fmt.format(Date(nxt.stop))}" else "--:-- - --:--"
-        } else {
-            findViewById<TextView>(R.id.tvDthNow).text = "NOW: ${ch.name} Live"
-            findViewById<TextView>(R.id.tvDthNowTime).text = "--:-- - --:--"
-            findViewById<ProgressBar>(R.id.pbDthProgress).progress = 45
-            findViewById<TextView>(R.id.tvDthNext).text = "NEXT: Upcoming Broadcast"
-            findViewById<TextView>(R.id.tvDthNextTime).text = "--:-- - --:--"
-        }
+        StreamHelper.bindEpgViews(this, ch, epgMap)
     }
 
     private fun showDthBar() {
@@ -440,11 +257,30 @@ class MainActivity : AppCompatActivity() {
         handler.postDelayed(hideDthRunnable, 6000)
     }
 
-    private fun setupCategoryAdapter() {
+    private fun setupAdapters() {
         rvCategories.adapter = object : RecyclerView.Adapter<RecyclerView.ViewHolder>() {
-            override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): RecyclerView.ViewHolder {
-                val tv = TextView(parent.context).apply {
-                    setPadding(24, 20, 24, 20)
-                    textSize = 13f
-                    isFocusable = true
-                    layoutParams = ViewGroup.LayoutParams(ViewGroup.LayoutPa
+            override fun onCreateViewHolder(p: ViewGroup, t: Int) = object : RecyclerView.ViewHolder(
+                TextView(p.context).apply { setPadding(24, 20, 24, 20); textSize = 13f; isFocusable = true
+                    layoutParams = ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT) }
+            ) {}
+            override fun getItemCount() = categories.size
+            override fun onBindViewHolder(h: RecyclerView.ViewHolder, pos: Int) {
+                val cat = categories[pos]; val tv = h.itemView as TextView; tv.text = cat
+                tv.setTextColor(if (cat == selectedCategory) 0xFFFFFFFF.toInt() else 0xFF9CA3AF.toInt())
+                tv.setBackgroundColor(if (cat == selectedCategory) 0x33E52D27 else 0x00000000)
+                tv.setOnClickListener { selectedCategory = cat; notifyDataSetChanged(); filterChannels() }
+            }
+        }
+    }
+
+    private fun filterChannels() {
+        val q = etSearch.text.toString().trim().lowercase()
+        filteredChannels = allChannels.filter {
+            (selectedCategory == "All" || it.group == selectedCategory) &&
+            (q.isEmpty() || it.name.lowercase().contains(q) || it.chNo.contains(q))
+        }
+        rvChannels.adapter = object : RecyclerView.Adapter<RecyclerView.ViewHolder>() {
+            override fun onCreateViewHolder(p: ViewGroup, t: Int): RecyclerView.ViewHolder {
+                val row = LinearLayout(p.context).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+                    setPadding(20, 18, 20, 18); isFocusable = true
+                    layoutParams = ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.
