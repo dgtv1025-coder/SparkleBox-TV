@@ -30,6 +30,8 @@ object StreamHelper {
                     logo = attr(line, "tvg-logo")
                     tvgId = attr(line, "tvg-id").ifEmpty { name }
                     chNo = attr(line, "tvg-chno").ifEmpty { attr(line, "channel-number") }.ifEmpty { "${list.size + 1}" }
+                    attr(line, "user-agent").takeIf { it.isNotEmpty() }?.let { ua = it }
+                    attr(line, "referer").takeIf { it.isNotEmpty() }?.let { ref = it }
                 }
                 line.startsWith("#KODIPROP:inputstream.adaptive.license_key=", true) -> {
                     val v = line.substringAfter("=").trim()
@@ -47,15 +49,27 @@ object StreamHelper {
                         keyId = v; keySec = "MULTI"
                     }
                 }
+                line.startsWith("#KODIPROP:inputstream.adaptive.stream_headers=", true) -> {
+                    parseParams(line.substringAfter("=")).forEach { (k, v) ->
+                        when (k) {
+                            "cookie" -> cookie = v
+                            "user-agent" -> ua = v
+                            "referer", "referrer" -> ref = v
+                        }
+                    }
+                }
                 line.startsWith("#EXTVLCOPT:http-user-agent=", true) -> ua = line.substringAfter("=").trim()
                 line.startsWith("#EXTVLCOPT:http-referrer=", true) -> ref = line.substringAfter("=").trim()
                 line.startsWith("#EXTHTTP:", true) -> {
                     runCatching {
                         val j = JSONObject(line.substringAfter(":").trim())
-                        if (j.has("cookie")) cookie = j.getString("cookie")
-                        if (j.has("Cookie")) cookie = j.getString("Cookie")
-                        if (j.has("User-Agent")) ua = j.getString("User-Agent")
-                        if (j.has("Referer")) ref = j.getString("Referer")
+                        j.keys().forEach { k ->
+                            when (k.lowercase()) {
+                                "cookie" -> cookie = j.getString(k)
+                                "user-agent" -> ua = j.getString(k)
+                                "referer", "referrer" -> ref = j.getString(k)
+                            }
+                        }
                     }
                 }
                 !line.startsWith("#") -> {
@@ -63,9 +77,7 @@ object StreamHelper {
                     val cleanUrl = decoded.substringBefore("|").trim()
                     val pipePart = decoded.substringAfter("|", "")
                     if (pipePart.isNotEmpty()) {
-                        pipePart.split("&").forEach { param ->
-                            val k = param.substringBefore("=").trim().lowercase()
-                            val v = param.substringAfter("=", "").trim()
+                        parseParams(pipePart).forEach { (k, v) ->
                             when (k) {
                                 "cookie" -> if (cookie.isNullOrEmpty()) cookie = v
                                 "user-agent" -> if (ua.isNullOrEmpty()) ua = v
@@ -84,6 +96,19 @@ object StreamHelper {
         return list
     }
 
+    private fun parseParams(raw: String): Map<String, String> {
+        val map = mutableMapOf<String, String>()
+        raw.split("&").forEach { part ->
+            val idx = part.indexOf("=")
+            if (idx > 0) {
+                val k = part.substring(0, idx).trim().lowercase()
+                val v = part.substring(idx + 1).trim()
+                map[k] = v
+            }
+        }
+        return map
+    }
+
     private fun attr(line: String, key: String): String {
         val m = Regex("""$key="([^"]*)"""", RegexOption.IGNORE_CASE).find(line)
         return m?.groupValues?.getOrNull(1)?.trim() ?: ""
@@ -92,7 +117,7 @@ object StreamHelper {
     fun parseXmltv(url: String): Map<String, List<EpgProgram>> {
         val map = mutableMapOf<String, MutableList<EpgProgram>>()
         try {
-            val req = Request.Builder().url(url).header("User-Agent", "SparkleBoxTV/1.0").build()
+            val req = Request.Builder().url(url).header("User-Agent", "SparkleTV/2.0").build()
             val xml = OkHttpClient().newCall(req).execute().body?.string() ?: return emptyMap()
             val parser = XmlPullParserFactory.newInstance().newPullParser().apply { setInput(StringReader(xml)) }
             val fmt = SimpleDateFormat("yyyyMMddHHmmss Z", Locale.US)
