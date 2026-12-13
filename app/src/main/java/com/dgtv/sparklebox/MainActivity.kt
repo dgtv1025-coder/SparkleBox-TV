@@ -6,6 +6,7 @@ import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.text.Editable
+import android.text.InputType
 import android.text.TextWatcher
 import android.view.Gravity
 import android.view.KeyEvent
@@ -30,6 +31,7 @@ import androidx.recyclerview.widget.RecyclerView
 import coil.load
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import org.json.JSONObject
 import java.text.SimpleDateFormat
 import java.util.*
 import java.util.concurrent.Executors
@@ -45,14 +47,14 @@ data class EpgProgram(val start: Long, val stop: Long, val title: String)
 
 class MainActivity : AppCompatActivity() {
 
-    private lateinit var playerView: PlayerView
-    private lateinit var dthInfoBar: View
-    private lateinit var guideOverlay: View
-    private lateinit var rvCategories: RecyclerView
-    private lateinit var rvChannels: RecyclerView
-    private lateinit var etSearch: EditText
-    private lateinit var tvNumpadOsd: TextView
-    private lateinit var tvChCount: TextView
+    private var playerView: PlayerView? = null
+    private var dthInfoBar: View? = null
+    private var guideOverlay: View? = null
+    private var rvCategories: RecyclerView? = null
+    private var rvChannels: RecyclerView? = null
+    private var etSearch: EditText? = null
+    private var tvNumpadOsd: TextView? = null
+    private var tvChCount: TextView? = null
 
     private var player: ExoPlayer? = null
     private val allChannels = mutableListOf<Channel>()
@@ -65,19 +67,98 @@ class MainActivity : AppCompatActivity() {
     private val handler = Handler(Looper.getMainLooper())
     private val executor = Executors.newSingleThreadExecutor()
     private var digitBuffer = ""
-    private val hideDthRunnable = Runnable { dthInfoBar.visibility = View.GONE }
+    private val hideDthRunnable = Runnable { dthInfoBar?.visibility = View.GONE }
     private val commitDigitsRunnable = Runnable {
         val target = digitBuffer.trimStart('0').ifEmpty { "0" }
         digitBuffer = ""
-        tvNumpadOsd.visibility = View.GONE
-        allChannels.find { it.chNo == target || it.chNo.padStart(3, '0') == target.padStart(3, '0') }?.let {
+        tvNumpadOsd?.visibility = View.GONE
+        allChannels.find { getEffectiveChNo(it) == target || getEffectiveChNo(it).padStart(3, '0') == target.padStart(3, '0') }?.let {
             playChannel(it, true)
         } ?: Toast.makeText(this, "Channel $target not found", Toast.LENGTH_SHORT).show()
     }
 
-    private fun safeText(idName: String, value: String) {
+    private fun <T : View> findView(idName: String): T? {
         val resId = resources.getIdentifier(idName, "id", packageName)
-        if (resId != 0) findViewById<TextView>(resId)?.text = value
+        return if (resId != 0) findViewById(resId) else null
+    }
+
+    private fun safeText(idName: String, value: String) {
+        findView<TextView>(idName)?.text = value
+    }
+
+    private fun getCustomChMap(): MutableMap<String, String> {
+        val raw = getSharedPreferences("sb_prefs", MODE_PRIVATE).getString("custom_ch_nos", "{}") ?: "{}"
+        val map = mutableMapOf<String, String>()
+        runCatching {
+            val obj = JSONObject(raw)
+            obj.keys().forEach { k -> map[k] = obj.getString(k) }
+        }
+        return map
+    }
+
+    private fun saveCustomChNo(ch: Channel, newNo: String?) {
+        val map = getCustomChMap()
+        val key = "${ch.name}|${ch.url}"
+        if (newNo.isNullOrBlank()) map.remove(key) else map[key] = newNo.trim()
+        getSharedPreferences("sb_prefs", MODE_PRIVATE).edit()
+            .putString("custom_ch_nos", JSONObject(map as Map<*, *>).toString())
+            .apply()
+    }
+
+    private fun getEffectiveChNo(ch: Channel): String {
+        val map = getCustomChMap()
+        return map["${ch.name}|${ch.url}"] ?: ch.chNo
+    }
+
+    private fun showChannelOptionsMenu(ch: Channel) {
+        val hasCustom = getCustomChMap().containsKey("${ch.name}|${ch.url}")
+        val options = if (hasCustom) {
+            arrayOf("Change Channel Number", "Reset Channel Number (${ch.chNo})")
+        } else {
+            arrayOf("Change Channel Number")
+        }
+        AlertDialog.Builder(this)
+            .setTitle(ch.name)
+            .setItems(options) { _, which ->
+                if (which == 0) {
+                    promptNewChannelNumber(ch)
+                } else {
+                    saveCustomChNo(ch, null)
+                    filterChannels()
+                    if (currentChannel?.url == ch.url) updateDthBar(ch)
+                    Toast.makeText(this, "Reset to CH ${ch.chNo}", Toast.LENGTH_SHORT).show()
+                }
+            }
+            .show()
+    }
+
+    private fun promptNewChannelNumber(ch: Channel) {
+        val container = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(48, 24, 48, 8)
+        }
+        val et = EditText(this).apply {
+            hint = "New channel number"
+            inputType = InputType.TYPE_CLASS_NUMBER
+            setText(getEffectiveChNo(ch))
+            setSelection(text.length)
+        }
+        container.addView(et)
+
+        AlertDialog.Builder(this)
+            .setTitle("Change Channel Number")
+            .setView(container)
+            .setPositiveButton("Save") { _, _ ->
+                val entered = et.text.toString().trim()
+                if (entered.isNotEmpty()) {
+                    saveCustomChNo(ch, entered)
+                    filterChannels()
+                    if (currentChannel?.url == ch.url) updateDthBar(ch)
+                    Toast.makeText(this, "${ch.name} → CH $entered", Toast.LENGTH_SHORT).show()
+                }
+            }
+            .setNegativeButton("Cancel", null)
+            .show()
     }
 
     private val pickM3uFile = registerForActivityResult(ActivityResultContracts.GetContent()) { uri: Uri? ->
@@ -94,32 +175,33 @@ class MainActivity : AppCompatActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        setContentView(R.layout.activity_main)
+        val layoutId = resources.getIdentifier("activity_main", "layout", packageName)
+        if (layoutId != 0) setContentView(layoutId)
         hideSystemBars()
 
-        playerView = findViewById(R.id.playerView)
-        dthInfoBar = findViewById(R.id.dthInfoBar)
-        guideOverlay = findViewById(R.id.guideOverlay)
-        rvCategories = findViewById(R.id.rvCategories)
-        rvChannels = findViewById(R.id.rvChannels)
-        etSearch = findViewById(R.id.etSearch)
-        tvNumpadOsd = findViewById(R.id.tvNumpadOsd)
-        tvChCount = findViewById(R.id.tvChCount)
+        playerView = findView("playerView")
+        dthInfoBar = findView("dthInfoBar")
+        guideOverlay = findView("guideOverlay")
+        rvCategories = findView("rvCategories")
+        rvChannels = findView("rvChannels")
+        etSearch = findView("etSearch")
+        tvNumpadOsd = findView("tvNumpadOsd")
+        tvChCount = findView("tvChCount")
 
-        rvCategories.layoutManager = LinearLayoutManager(this)
-        rvChannels.layoutManager = LinearLayoutManager(this)
+        rvCategories?.layoutManager = LinearLayoutManager(this)
+        rvChannels?.layoutManager = LinearLayoutManager(this)
 
-        findViewById<View>(R.id.btnPlaylistSetup).setOnClickListener { showSetupDialog() }
-        findViewById<View>(R.id.btnNumpadTrigger).setOnClickListener { showNumpadDialog() }
-        findViewById<View>(R.id.btnCloseGuide).setOnClickListener { setGuideVisible(false) }
+        findView<View>("btnPlaylistSetup")?.setOnClickListener { showSetupDialog() }
+        findView<View>("btnNumpadTrigger")?.setOnClickListener { showNumpadDialog() }
+        findView<View>("btnCloseGuide")?.setOnClickListener { setGuideVisible(false) }
 
-        playerView.setOnClickListener {
-            if (guideOverlay.visibility == View.VISIBLE) setGuideVisible(false)
-            else if (dthInfoBar.visibility == View.VISIBLE) setGuideVisible(true)
+        playerView?.setOnClickListener {
+            if (guideOverlay?.visibility == View.VISIBLE) setGuideVisible(false)
+            else if (dthInfoBar?.visibility == View.VISIBLE) setGuideVisible(true)
             else showDthBar()
         }
 
-        etSearch.addTextChangedListener(object : TextWatcher {
+        etSearch?.addTextChangedListener(object : TextWatcher {
             override fun afterTextChanged(s: Editable?) { filterChannels() }
             override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
             override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {}
@@ -185,22 +267,22 @@ class MainActivity : AppCompatActivity() {
     private fun loadParsedM3u(raw: String) {
         allChannels.clear()
         allChannels.addAll(StreamHelper.parseM3u(raw))
-        tvChCount.text = "${allChannels.size} CH"
+        tvChCount?.text = "${allChannels.size} CH"
         categories = listOf("All") + allChannels.map { it.group }.distinct()
         selectedCategory = "All"
-        rvCategories.adapter?.notifyDataSetChanged()
+        rvCategories?.adapter?.notifyDataSetChanged()
         filterChannels()
         if (allChannels.isNotEmpty() && currentChannel == null) playChannel(allChannels[0], false)
     }
 
     private fun fetchEpg(url: String) {
+        if (url.isEmpty()) return
         executor.execute {
             val parsed = StreamHelper.parseXmltv(url)
             if (parsed.isNotEmpty()) {
                 handler.post {
                     epgMap.clear(); epgMap.putAll(parsed)
-                    val badgeId = resources.getIdentifier("tvEpgBadge", "id", packageName)
-                    if (badgeId != 0) findViewById<View>(badgeId)?.visibility = View.VISIBLE
+                    findView<View>("tvEpgBadge")?.visibility = View.VISIBLE
                     filterChannels()
                     currentChannel?.let { updateDthBar(it) }
                 }
@@ -224,7 +306,7 @@ class MainActivity : AppCompatActivity() {
         StreamHelper.buildClearKeyDrm(ch)?.let { drm -> mediaFactory.setDrmSessionManagerProvider { drm } }
 
         player = ExoPlayer.Builder(this).setMediaSourceFactory(mediaFactory).build().also { exo ->
-            playerView.player = exo
+            playerView?.player = exo
             exo.setMediaItem(MediaItem.fromUri(ch.url))
             exo.prepare(); exo.playWhenReady = true
             exo.addListener(object : Player.Listener {
@@ -241,29 +323,29 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun updateDthBar(ch: Channel) {
-        safeText("tvDthChNo", ch.chNo.padStart(3, '0'))
+        val displayNo = getEffectiveChNo(ch)
+        safeText("tvDthChNo", displayNo.padStart(3, '0'))
         safeText("tvDthChName", ch.name)
         safeText("tvDthGroup", ch.group)
         safeText("tvDthClock", SimpleDateFormat("hh:mm a", Locale.getDefault()).format(Date()))
-        val logoId = resources.getIdentifier("ivDthLogo", "id", packageName)
-        if (logoId != 0) findViewById<ImageView>(logoId)?.load(ch.logo) { crossfade(true) }
+        findView<ImageView>("ivDthLogo")?.load(ch.logo) { crossfade(true) }
         runCatching { StreamHelper.bindEpgViews(this, ch, epgMap) }
         showDthBar()
     }
 
     private fun showDthBar() {
-        dthInfoBar.visibility = View.VISIBLE
+        dthInfoBar?.visibility = View.VISIBLE
         handler.removeCallbacks(hideDthRunnable)
         handler.postDelayed(hideDthRunnable, 6000)
     }
 
     private fun setGuideVisible(show: Boolean) {
-        guideOverlay.visibility = if (show) View.VISIBLE else View.GONE
-        if (show) { rvChannels.requestFocus(); handler.removeCallbacks(hideDthRunnable); dthInfoBar.visibility = View.GONE }
+        guideOverlay?.visibility = if (show) View.VISIBLE else View.GONE
+        if (show) { rvChannels?.requestFocus(); handler.removeCallbacks(hideDthRunnable); dthInfoBar?.visibility = View.GONE }
     }
 
     private fun setupAdapters() {
-        rvCategories.adapter = object : RecyclerView.Adapter<RecyclerView.ViewHolder>() {
+        rvCategories?.adapter = object : RecyclerView.Adapter<RecyclerView.ViewHolder>() {
             override fun onCreateViewHolder(p: ViewGroup, t: Int) = object : RecyclerView.ViewHolder(
                 TextView(p.context).apply { setPadding(28, 20, 20, 20); textSize = 13f; isFocusable = true
                     layoutParams = ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT) }
@@ -279,15 +361,17 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun filterChannels() {
-        val q = etSearch.text.toString().trim().lowercase()
+        val q = etSearch?.text?.toString()?.trim()?.lowercase() ?: ""
         filteredChannels = allChannels.filter {
+            val effNo = getEffectiveChNo(it)
             (selectedCategory == "All" || it.group == selectedCategory) &&
-            (q.isEmpty() || it.name.lowercase().contains(q) || it.chNo.contains(q))
-        }
-        rvChannels.adapter = object : RecyclerView.Adapter<RecyclerView.ViewHolder>() {
+            (q.isEmpty() || it.name.lowercase().contains(q) || effNo.contains(q))
+        }.sortedBy { getEffectiveChNo(it).toIntOrNull() ?: Int.MAX_VALUE }
+
+        rvChannels?.adapter = object : RecyclerView.Adapter<RecyclerView.ViewHolder>() {
             override fun onCreateViewHolder(p: ViewGroup, t: Int): RecyclerView.ViewHolder {
                 val row = LinearLayout(p.context).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
-                    setPadding(20, 18, 20, 18); isFocusable = true
+                    setPadding(20, 18, 20, 18); isFocusable = true; isLongClickable = true
                     layoutParams = ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT) }
                 row.addView(TextView(p.context).apply { id = android.R.id.text1; setBackgroundColor(0xFFE52D27.toInt()); setTextColor(0xFFFFFFFF.toInt()); setPadding(12, 4, 12, 4); textSize = 11f })
                 row.addView(TextView(p.context).apply { id = android.R.id.text2; setTextColor(0xFFFFFFFF.toInt()); setPadding(20, 0, 0, 0); textSize = 14f })
@@ -296,34 +380,35 @@ class MainActivity : AppCompatActivity() {
             override fun getItemCount() = filteredChannels.size
             override fun onBindViewHolder(h: RecyclerView.ViewHolder, pos: Int) {
                 val ch = filteredChannels[pos]
-                h.itemView.findViewById<TextView>(android.R.id.text1).text = ch.chNo
+                h.itemView.findViewById<TextView>(android.R.id.text1).text = getEffectiveChNo(ch)
                 val nowProg = epgMap[ch.tvgId]?.firstOrNull { it.start <= System.currentTimeMillis() && it.stop > System.currentTimeMillis() }?.title
                 h.itemView.findViewById<TextView>(android.R.id.text2).text = if (nowProg != null) "${ch.name}  •  $nowProg" else ch.name
                 h.itemView.setOnClickListener { playChannel(ch, true) }
+                h.itemView.setOnLongClickListener { showChannelOptionsMenu(ch); true }
             }
         }
     }
 
     private fun showNumpadDialog() {
-        val et = EditText(this).apply { hint = "Channel number"; inputType = android.text.InputType.TYPE_CLASS_NUMBER }
+        val et = EditText(this).apply { hint = "Channel number"; inputType = InputType.TYPE_CLASS_NUMBER }
         AlertDialog.Builder(this).setTitle("Jump to Channel").setView(et)
-            .setPositiveButton("Go") { _, _ -> allChannels.find { it.chNo == et.text.toString().trim() }?.let { playChannel(it, true) } }
+            .setPositiveButton("Go") { _, _ -> allChannels.find { getEffectiveChNo(it) == et.text.toString().trim() }?.let { playChannel(it, true) } }
             .setNegativeButton("Cancel", null).show()
     }
 
     override fun onKeyDown(keyCode: Int, event: KeyEvent?): Boolean {
         if (keyCode in KeyEvent.KEYCODE_0..KeyEvent.KEYCODE_9) {
             digitBuffer += (keyCode - KeyEvent.KEYCODE_0).toString()
-            tvNumpadOsd.text = digitBuffer; tvNumpadOsd.visibility = View.VISIBLE
+            tvNumpadOsd?.text = digitBuffer; tvNumpadOsd?.visibility = View.VISIBLE
             handler.removeCallbacks(commitDigitsRunnable); handler.postDelayed(commitDigitsRunnable, 1600)
             return true
         }
         if (keyCode == KeyEvent.KEYCODE_BACK) {
-            if (guideOverlay.visibility == View.VISIBLE && currentChannel != null) { setGuideVisible(false); return true }
-            if (guideOverlay.visibility != View.VISIBLE) { setGuideVisible(true); return true }
+            if (guideOverlay?.visibility == View.VISIBLE && currentChannel != null) { setGuideVisible(false); return true }
+            if (guideOverlay?.visibility != View.VISIBLE) { setGuideVisible(true); return true }
         }
-        if ((keyCode == KeyEvent.KEYCODE_DPAD_CENTER || keyCode == KeyEvent.KEYCODE_ENTER) && guideOverlay.visibility != View.VISIBLE) {
-            if (dthInfoBar.visibility == View.VISIBLE) setGuideVisible(true) else showDthBar()
+        if ((keyCode == KeyEvent.KEYCODE_DPAD_CENTER || keyCode == KeyEvent.KEYCODE_ENTER) && guideOverlay?.visibility != View.VISIBLE) {
+            if (dthInfoBar?.visibility == View.VISIBLE) setGuideVisible(true) else showDthBar()
             return true
         }
         return super.onKeyDown(keyCode, event)
