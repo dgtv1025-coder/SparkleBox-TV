@@ -226,12 +226,16 @@ class MainActivity : AppCompatActivity() {
             val reqProps = mutableMapOf<String, String>()
             ch.referer?.let { reqProps["Referer"] = it }
             ch.cookie?.let { reqProps["Cookie"] = it }
+            if (reqProps["Cookie"].isNullOrEmpty() && ch.url.contains("Cookie=", true)) {
+                reqProps["Cookie"] = ch.url.substringAfter("Cookie=", "").substringBefore("&").substringBefore("|")
+            }
 
             val httpFactory = DefaultHttpDataSource.Factory().setUserAgent(ua).setAllowCrossProtocolRedirects(true).setDefaultRequestProperties(reqProps)
             val mf = DefaultMediaSourceFactory(this).setDataSourceFactory(httpFactory).apply { buildDrm(ch)?.let { d -> setDrmSessionManagerProvider { d } } }
-            val mb = MediaItem.Builder().setUri(ch.url).apply {
-                if (ch.url.contains(".mpd", true)) setMimeType(MimeTypes.APPLICATION_MPD)
-                else if (ch.url.contains(".m3u8", true)) setMimeType(MimeTypes.APPLICATION_M3U8)
+            val cleanUrl = ch.url.substringBefore("|").trim()
+            val mb = MediaItem.Builder().setUri(cleanUrl).apply {
+                if (cleanUrl.contains(".m3u8", true)) setMimeType(MimeTypes.APPLICATION_M3U8)
+                else setMimeType(MimeTypes.APPLICATION_MPD)
             }
 
             player = ExoPlayer.Builder(this).setMediaSourceFactory(mf).build().also { exo ->
