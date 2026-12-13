@@ -309,122 +309,80 @@ class MainActivity : AppCompatActivity() {
     }
 
     @OptIn(UnstableApi::class)
-    private fun playChannel(ch: Channel, closeGuide: Boolean, forcedMime: String? = null, altHostMode: Boolean = false) {
+    private fun playChannel(
+        ch: Channel,
+        closeGuide: Boolean,
+        forcedMime: String? = null,
+        altHostMode: Boolean = false,
+        step: Int = 0,
+        forceSoftwareDecoder: Boolean = false
+    ) {
         try {
-            currentChannel = ch; player?.release()
+            currentChannel = ch
+            player?.release()
+
+            val codecSelector = if (forceSoftwareDecoder) {
+                MediaCodecSelector { mimeType, requiresSecureDecoder, requiresTunnelingDecoder ->
+                    MediaCodecSelector.DEFAULT
+                        .getDecoderInfos(mimeType, requiresSecureDecoder, requiresTunnelingDecoder)
+                        .filter {
+                            val n = it.name.lowercase()
+                            n.contains("c2.android.") || n.contains("omx.google.") || it.softwareOnly
+                        }
+                }
+            } else {
+                MediaCodecSelector.DEFAULT
+            }
+
             val rf = DefaultRenderersFactory(this)
                 .setEnableDecoderFallback(true)
-                .setMediaCodecSelector(MediaCodecSelector.DEFAULT)
+                .setMediaCodecSelector(codecSelector)
 
             val mf = DefaultMediaSourceFactory(this)
                 .setDataSourceFactory(sparkleDataSourceFactory(ch, altHostMode))
-                .apply { buildDrm(ch)?.let { d -> setDrmSessionManagerProvider { d } } }
+                .apply {
+                    buildDrm(ch)?.let { d ->
+                        setDrmSessionManagerProvider { d }
+                    }
+                }
 
             val mime = forcedMime ?: when {
                 ch.url.contains(".m3u8", true) -> MimeTypes.APPLICATION_M3U8
                 ch.url.contains(".mpd", true) -> MimeTypes.APPLICATION_MPD
                 else -> null
             }
-            val mb = MediaItem.Builder().setUri(ch.url).apply { mime?.let { setMimeType(it) } }
 
-            player = ExoPlayer.Builder(this, rf).setMediaSourceFactory(mf).build().also { exo ->
-                playerView?.player = exo; exo.setMediaItem(mb.build()); exo.prepare(); exo.playWhenReady = true
-                exo.addListener(object : Player.Listener {
-                    override fun onVideoSizeChanged(v: VideoSize) { if (v.width > 0) setTxt("tvDthRes", "${v.width}X${v.height}P") }
-                    override fun onPlayerError(e: PlaybackException) {
-                        if (e.errorCode == PlaybackException.ERROR_CODE_PARSING_CONTAINER_UNSUPPORTED && forcedMime == null) {
-                            playChannel(ch, false, MimeTypes.APPLICATION_M3U8, altHostMode)
-                            return
+            val mediaItem = MediaItem.Builder()
+                .setUri(ch.url)
+                .apply { mime?.let { setMimeType(it) } }
+                .build()
+
+            player = ExoPlayer.Builder(this, rf)
+                .setMediaSourceFactory(mf)
+                .build()
+                .also { exo ->
+                    playerView?.player = exo
+                    exo.setMediaItem(mediaItem)
+                    exo.prepare()
+                    exo.playWhenReady = true
+
+                    exo.addListener(object : Player.Listener {
+                        override fun onVideoSizeChanged(v: VideoSize) {
+                            if (v.width > 0) {
+                                setTxt("tvDthRes", "${v.width}X${v.height}P")
+                            }
                         }
-                        if (e.errorCode == PlaybackException.ERROR_CODE_PARSING_CONTAINER_UNSUPPORTED && forcedMime == MimeTypes.APPLICATION_M3U8) {
-                            playChannel(ch, false, MimeTypes.APPLICATION_MPD, altHostMode)
-                            return
-                        }
-                        if (e.errorCode == PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS && !altHostMode) {
-                            playChannel(ch, false, forcedMime, true)
-                            return
-                        }
-                        val httpErr = (e.cause as? HttpDataSource.InvalidResponseCodeException)?.let { "HTTP ${it.responseCode} (${it.dataSpec.uri.host})" }
-                        val detail = httpErr ?: "${e.errorCodeName}: ${e.cause?.message ?: e.message}"
-                        Toast.makeText(this@MainActivity, "Stream Error: $detail", Toast.LENGTH_LONG).show()
-                    }
-                })
-            }
-            updateDthBar(ch); if (closeGuide) setGuideVisible(false)
-        } catch (e: Exception) {
-            Toast.makeText(this, "Play Error: ${e.message}", Toast.LENGTH_LONG).show()
-        }
-    }
 
-    private fun updateDthBar(ch: Channel) {
-        setTxt("tvDthChNo", effChNo(ch).padStart(3, '0')); setTxt("tvDthChName", ch.name); setTxt("tvDthGroup", ch.group)
-        setTxt("tvDthClock", SimpleDateFormat("hh:mm a", Locale.getDefault()).format(Date()))
-        (viewByName("ivDthLogo") as? ImageView)?.load(ch.logo) { crossfade(true) }
+                        override fun onPlayerError(e: PlaybackException) {
+                            if (e.errorCode == PlaybackException.ERROR_CODE_DECODING_FAILED && !forceSoftwareDecoder) {
+                                playChannel(ch, false, forcedMime, altHostMode, step, true)
+                                return
+                            }
 
-        val now = System.currentTimeMillis()
-        val list = epgMap[ch.tvgId] ?: epgMap[ch.name] ?: emptyList()
-        val idx = list.indexOfFirst { it.start <= now && it.stop > now }
-        val fmt = SimpleDateFormat("HH:mm", Locale.getDefault())
-        if (idx != -1) {
-            val cur = list[idx]; val nxt = list.getOrNull(idx + 1)
-            setTxt("tvDthNow", "NOW: ${cur.title}")
-            setTxt("tvDthNowTime", "${fmt.format(Date(cur.start))} -${fmt.format(Date(cur.stop))}")
-            (viewByName("pbDthProgress") as? ProgressBar)?.progress = (((now - cur.start).toFloat() / (cur.stop - cur.start).coerceAtLeast(1L)) * 100).toInt().coerceIn(5, 100)
-            setTxt("tvDthNext", "NEXT: ${nxt?.title ?: "Scheduled Program"}")
-            setTxt("tvDthNextTime", if (nxt != null) "${fmt.format(Date(nxt.start))} -${fmt.format(Date(nxt.stop))}" else "--:-- - --:--")
-        } else {
-            setTxt("tvDthNow", "NOW: ${ch.name} Live"); setTxt("tvDthNowTime", "--:-- - --:--")
-            (viewByName("pbDthProgress") as? ProgressBar)?.progress = 45
-            setTxt("tvDthNext", "NEXT: Upcoming Broadcast"); setTxt("tvDthNextTime", "--:-- - --:--")
-        }
-        showDthBar()
-    }
-
-    private fun showDthBar() { dthInfoBar?.visibility = View.VISIBLE; handler.removeCallbacks(hideDthRunnable); handler.postDelayed(hideDthRunnable, 6000) }
-    private fun setGuideVisible(show: Boolean) { guideOverlay?.visibility = if (show) View.VISIBLE else View.GONE; if (show) { rvChannels?.requestFocus(); handler.removeCallbacks(hideDthRunnable); dthInfoBar?.visibility = View.GONE } }
-
-    private fun setupAdapters() {
-        rvCategories?.adapter = object : RecyclerView.Adapter<RecyclerView.ViewHolder>() {
-            override fun onCreateViewHolder(p: ViewGroup, t: Int) = object : RecyclerView.ViewHolder(TextView(p.context).apply { setPadding(28, 20, 20, 20); textSize = 13f; isFocusable = true; layoutParams = ViewGroup.LayoutParams(-1, -2) }) {}
-            override fun getItemCount() = categories.size
-            override fun onBindViewHolder(h: RecyclerView.ViewHolder, pos: Int) {
-                val c = categories[pos]; (h.itemView as TextView).apply { text = c; setTextColor(if (c == selectedCategory) -1 else 0xFF9CA3AF.toInt()); setBackgroundColor(if (c == selectedCategory) 0x33E52D27 else 0); setOnClickListener { selectedCategory = c; notifyDataSetChanged(); filterChannels() } }
-            }
-        }
-    }
-
-    private fun filterChannels() {
-        val q = etSearch?.text?.toString()?.trim()?.lowercase() ?: ""
-        filteredChannels = allChannels.filter { (selectedCategory == "All" || it.group == selectedCategory) && (q.isEmpty() || it.name.lowercase().contains(q) || effChNo(it).contains(q)) }.sortedBy { effChNo(it).toIntOrNull() ?: Int.MAX_VALUE }
-        rvChannels?.adapter = object : RecyclerView.Adapter<RecyclerView.ViewHolder>() {
-            override fun onCreateViewHolder(p: ViewGroup, t: Int) = object : RecyclerView.ViewHolder(LinearLayout(p.context).apply {
-                orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; setPadding(20, 18, 20, 18); isFocusable = true; isLongClickable = true; layoutParams = ViewGroup.LayoutParams(-1, -2)
-                addView(TextView(p.context).apply { id = android.R.id.text1; setBackgroundColor(0xFFE52D27.toInt()); setTextColor(-1); setPadding(12, 4, 12, 4); textSize = 11f })
-                addView(TextView(p.context).apply { id = android.R.id.text2; setTextColor(-1); setPadding(20, 0, 0, 0); textSize = 14f })
-            }) {}
-            override fun getItemCount() = filteredChannels.size
-            override fun onBindViewHolder(h: RecyclerView.ViewHolder, pos: Int) {
-                val ch = filteredChannels[pos]
-                h.itemView.findViewById<TextView>(android.R.id.text1).text = effChNo(ch)
-                val now = epgMap[ch.tvgId]?.firstOrNull { it.start <= System.currentTimeMillis() && it.stop > System.currentTimeMillis() }?.title
-                h.itemView.findViewById<TextView>(android.R.id.text2).text = if (now != null) "${ch.name}  •$now" else ch.name
-                h.itemView.setOnClickListener { playChannel(ch, true) }; h.itemView.setOnLongClickListener { showChMenu(ch); true }
-            }
-        }
-    }
-
-    private fun showNumpadDialog() {
-        val et = EditText(this).apply { hint = "Channel number"; inputType = InputType.TYPE_CLASS_NUMBER }
-        AlertDialog.Builder(this).setTitle("Jump to Channel").setView(et).setPositiveButton("Go") { _, _ -> allChannels.find { effChNo(it) == et.text.toString().trim() }?.let { playChannel(it, true) } }.setNegativeButton("Cancel", null).show()
-    }
-
-    override fun onKeyDown(k: Int, e: KeyEvent?): Boolean {
-        if (k in KeyEvent.KEYCODE_0..KeyEvent.KEYCODE_9) { digitBuffer += (k - KeyEvent.KEYCODE_0); tvNumpadOsd?.text = digitBuffer; tvNumpadOsd?.visibility = View.VISIBLE; handler.removeCallbacks(commitDigitsRunnable); handler.postDelayed(commitDigitsRunnable, 1600); return true }
-        if (k == KeyEvent.KEYCODE_BACK) { if (guideOverlay?.visibility == View.VISIBLE && currentChannel != null) { setGuideVisible(false); return true }; if (guideOverlay?.visibility != View.VISIBLE) { setGuideVisible(true); return true } }
-        if ((k == KeyEvent.KEYCODE_DPAD_CENTER || k == KeyEvent.KEYCODE_ENTER) && guideOverlay?.visibility != View.VISIBLE) { if (dthInfoBar?.visibility == View.VISIBLE) setGuideVisible(true) else showDthBar(); return true }
-        return super.onKeyDown(k, e)
-    }
-
-    override fun onDestroy() { super.onDestroy(); player?.release() }
-}
-
+                            if (e.errorCode == PlaybackException.ERROR_CODE_PARSING_MANIFEST_MALFORMED ||
+                                e.errorCode == PlaybackException.ERROR_CODE_PARSING_CONTAINER_UNSUPPORTED
+                            ) {
+                                when (step) {
+                                    0 -> {
+                                        playChannel(ch, false, MimeTypes.APPLICATION_MPD, altHostMode, 1, forceSoftwareDecoder)
+                                   if (e.errorCode == PlaybackException.ERROR_CODE_PARSING_MANIFEST_MALFORMED || e.errorCode == PlaybackException.ERROR_CODE_PARSING_CONTAINER_UNSUPPORTED) {
