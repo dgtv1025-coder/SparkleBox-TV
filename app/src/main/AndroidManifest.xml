@@ -9,8 +9,8 @@
 
     <application
         android:allowBackup="true"
-        android:icon="@drawable/ic_launcher"
-        android:roundIcon="@drawable/ic_launcher"
+        android:icon="@drawable/file_000000008d3c8211a42759605a265c7c"
+        android:roundIcon="@drawable/file_000000008d3c8211a42759605a265c7c"
         android:label="SparkleBox TV"
         android:theme="@style/Theme.AppCompat.NoActionBar"
         android:usesCleartextTraffic="true">
