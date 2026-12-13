@@ -32,6 +32,7 @@ import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.drm.DefaultDrmSessionManager
 import androidx.media3.exoplayer.drm.FrameworkMediaDrm
 import androidx.media3.exoplayer.drm.LocalMediaDrmCallback
+import androidx.media3.exoplayer.mediacodec.MediaCodecSelector
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.ui.PlayerView
 import androidx.recyclerview.widget.LinearLayoutManager
@@ -251,7 +252,11 @@ class MainActivity : AppCompatActivity() {
                 arr.put(JSONObject().put("kty", "oct").put("kid", b).put("k", a))
             }
             if (arr.length() == 0) return null
-            DefaultDrmSessionManager.Builder().setUuidAndExoMediaDrmProvider(C.CLEARKEY_UUID, FrameworkMediaDrm.DEFAULT_PROVIDER).setMultiSession(true).build(LocalMediaDrmCallback(JSONObject().put("keys", arr).put("type", "temporary").toString().toByteArray()))
+            DefaultDrmSessionManager.Builder()
+                .setUuidAndExoMediaDrmProvider(C.CLEARKEY_UUID, FrameworkMediaDrm.DEFAULT_PROVIDER)
+                .setMultiSession(true)
+                .setPlayClearSamplesWithoutKeys(true)
+                .build(LocalMediaDrmCallback(JSONObject().put("keys", arr).put("type", "temporary").toString().toByteArray()))
         } catch (_: Exception) { null }
     }
 
@@ -298,7 +303,8 @@ class MainActivity : AppCompatActivity() {
             currentChannel = ch; player?.release()
             val rf = DefaultRenderersFactory(this)
                 .setEnableDecoderFallback(true)
-                .setExtensionRendererMode(DefaultRenderersFactory.EXTENSION_RENDERER_MODE_PREFER)
+                .setMediaCodecSelector(MediaCodecSelector.DEFAULT)
+
             val mf = DefaultMediaSourceFactory(this)
                 .setDataSourceFactory(sparkleDataSourceFactory(ch))
                 .apply { buildDrm(ch)?.let { d -> setDrmSessionManagerProvider { d } } }
