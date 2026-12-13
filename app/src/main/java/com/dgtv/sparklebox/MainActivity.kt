@@ -22,7 +22,7 @@ import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import androidx.media3.common.*
 import androidx.media3.common.util.UnstableApi
-import androidx.media3.datasource.okhttp.OkHttpDataSource
+import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.drm.DefaultDrmSessionManager
 import androidx.media3.exoplayer.drm.FrameworkMediaDrm
@@ -39,7 +39,6 @@ import org.json.JSONObject
 import java.text.SimpleDateFormat
 import java.util.*
 import java.util.concurrent.Executors
-import java.util.concurrent.TimeUnit
 
 data class Channel(
     val chNo: String, val name: String, val group: String, val logo: String,
@@ -114,32 +113,37 @@ class MainActivity : AppCompatActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        resources.getIdentifier("activity_main", "layout", packageName).takeIf { it != 0 }?.let { setContentView(it) }
-        WindowCompat.setDecorFitsSystemWindows(window, false)
-        WindowInsetsControllerCompat(window, window.decorView).apply { hide(WindowInsetsCompat.Type.systemBars()); systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE }
+        try {
+            val layoutId = resources.getIdentifier("activity_main", "layout", packageName)
+            if (layoutId != 0) setContentView(layoutId)
+            WindowCompat.setDecorFitsSystemWindows(window, false)
+            WindowInsetsControllerCompat(window, window.decorView).apply { hide(WindowInsetsCompat.Type.systemBars()); systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE }
 
-        playerView = fv<PlayerView>("playerView")?.apply { useController = false }
-        dthInfoBar = fv("dthInfoBar"); guideOverlay = fv("guideOverlay")
-        rvCategories = fv<RecyclerView>("rvCategories")?.apply { layoutManager = LinearLayoutManager(this@MainActivity) }
-        rvChannels = fv<RecyclerView>("rvChannels")?.apply { layoutManager = LinearLayoutManager(this@MainActivity) }
-        etSearch = fv("etSearch"); tvNumpadOsd = fv("tvNumpadOsd"); tvChCount = fv("tvChCount")
+            playerView = fv<PlayerView>("playerView")?.apply { useController = false }
+            dthInfoBar = fv("dthInfoBar"); guideOverlay = fv("guideOverlay")
+            rvCategories = fv<RecyclerView>("rvCategories")?.apply { layoutManager = LinearLayoutManager(this@MainActivity) }
+            rvChannels = fv<RecyclerView>("rvChannels")?.apply { layoutManager = LinearLayoutManager(this@MainActivity) }
+            etSearch = fv("etSearch"); tvNumpadOsd = fv("tvNumpadOsd"); tvChCount = fv("tvChCount")
 
-        fv<View>("btnPlaylistSetup")?.setOnClickListener { showSetupDialog() }
-        fv<View>("btnNumpadTrigger")?.setOnClickListener { showNumpadDialog() }
-        fv<View>("btnCloseGuide")?.setOnClickListener { setGuideVisible(false) }
-        playerView?.setOnClickListener { if (guideOverlay?.visibility == View.VISIBLE) setGuideVisible(false) else if (dthInfoBar?.visibility == View.VISIBLE) setGuideVisible(true) else showDthBar() }
-        etSearch?.addTextChangedListener(object : TextWatcher {
-            override fun afterTextChanged(s: Editable?) = filterChannels()
-            override fun beforeTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
-            override fun onTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
-        })
+            fv<View>("btnPlaylistSetup")?.setOnClickListener { showSetupDialog() }
+            fv<View>("btnNumpadTrigger")?.setOnClickListener { showNumpadDialog() }
+            fv<View>("btnCloseGuide")?.setOnClickListener { setGuideVisible(false) }
+            playerView?.setOnClickListener { if (guideOverlay?.visibility == View.VISIBLE) setGuideVisible(false) else if (dthInfoBar?.visibility == View.VISIBLE) setGuideVisible(true) else showDthBar() }
+            etSearch?.addTextChangedListener(object : TextWatcher {
+                override fun afterTextChanged(s: Editable?) = filterChannels()
+                override fun beforeTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
+                override fun onTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
+            })
 
-        setupAdapters()
-        val p = getSharedPreferences("sb_prefs", MODE_PRIVATE)
-        val cached = p.getString("cached_m3u", null); val m3u = p.getString("m3u_url", null); val epg = p.getString("epg_url", null)
-        if (!cached.isNullOrEmpty()) loadParsedM3u(cached)
-        if (!m3u.isNullOrEmpty()) fetchM3u(m3u) else if (cached.isNullOrEmpty()) showSetupDialog()
-        if (!epg.isNullOrEmpty()) fetchEpg(epg)
+            setupAdapters()
+            val p = getSharedPreferences("sb_prefs", MODE_PRIVATE)
+            val cached = p.getString("cached_m3u", null); val m3u = p.getString("m3u_url", null); val epg = p.getString("epg_url", null)
+            if (!cached.isNullOrEmpty()) loadParsedM3u(cached)
+            if (!m3u.isNullOrEmpty()) fetchM3u(m3u) else if (cached.isNullOrEmpty()) showSetupDialog()
+            if (!epg.isNullOrEmpty()) fetchEpg(epg)
+        } catch (e: Exception) {
+            Toast.makeText(this, "Init Error: ${e.message}", Toast.LENGTH_LONG).show()
+        }
     }
 
     private fun showSetupDialog() {
@@ -171,11 +175,13 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun loadParsedM3u(raw: String) {
-        allChannels.clear(); allChannels.addAll(StreamHelper.parseM3u(raw))
-        tvChCount?.text = "${allChannels.size} CH"
-        categories = listOf("All") + allChannels.map { it.group }.distinct(); selectedCategory = "All"
-        rvCategories?.adapter?.notifyDataSetChanged(); filterChannels()
-        if (allChannels.isNotEmpty() && currentChannel == null) playChannel(allChannels[0], false)
+        runCatching {
+            allChannels.clear(); allChannels.addAll(StreamHelper.parseM3u(raw))
+            tvChCount?.text = "${allChannels.size} CH"
+            categories = listOf("All") + allChannels.map { it.group }.distinct(); selectedCategory = "All"
+            rvCategories?.adapter?.notifyDataSetChanged(); filterChannels()
+            if (allChannels.isNotEmpty() && currentChannel == null) playChannel(allChannels[0], false)
+        }.onFailure { Toast.makeText(this, "Parse Error: ${it.message}", Toast.LENGTH_LONG).show() }
     }
 
     private fun fetchEpg(url: String) {
@@ -206,28 +212,61 @@ class MainActivity : AppCompatActivity() {
 
     @OptIn(UnstableApi::class)
     private fun playChannel(ch: Channel, closeGuide: Boolean) {
-        currentChannel = ch; player?.release()
-        val ua = ch.userAgent ?: "plaYtv/7.1.3 (Linux;Android 13) ExoPlayerLib/2.11.7"
-        val client = OkHttpClient.Builder().followRedirects(true).followSslRedirects(true).connectTimeout(15, TimeUnit.SECONDS).readTimeout(15, TimeUnit.SECONDS)
-            .addInterceptor { chain -> chain.proceed(chain.request().newBuilder().header("User-Agent", ua).apply { ch.referer?.let { header("Referer", it) }; ch.cookie?.let { header("Cookie", it) } }.build()) }.build()
-        val mf = DefaultMediaSourceFactory(this).setDataSourceFactory(OkHttpDataSource.Factory(client)).apply { buildDrm(ch)?.let { d -> setDrmSessionManagerProvider { d } } }
-        val mb = MediaItem.Builder().setUri(ch.url).apply { if (ch.url.contains(".mpd", true)) setMimeType(MimeTypes.APPLICATION_MPD) else if (ch.url.contains(".m3u8", true)) setMimeType(MimeTypes.APPLICATION_M3U8) }
+        try {
+            currentChannel = ch; player?.release()
+            val ua = ch.userAgent ?: "plaYtv/7.1.3 (Linux;Android 13) ExoPlayerLib/2.11.7"
+            val reqProps = mutableMapOf<String, String>()
+            ch.referer?.let { reqProps["Referer"] = it }
+            ch.cookie?.let { reqProps["Cookie"] = it }
 
-        player = ExoPlayer.Builder(this).setMediaSourceFactory(mf).build().also { exo ->
-            playerView?.player = exo; exo.setMediaItem(mb.build()); exo.prepare(); exo.playWhenReady = true
-            exo.addListener(object : Player.Listener {
-                override fun onVideoSizeChanged(v: VideoSize) { if (v.width > 0) st("tvDthRes", "${v.width}X${v.height}P") }
-                override fun onPlayerError(e: PlaybackException) { Toast.makeText(this@MainActivity, "Stream Error: ${e.errorCodeName} - ${e.cause?.message ?: e.message}", Toast.LENGTH_LONG).show() }
-            })
+            val httpFactory = DefaultHttpDataSource.Factory()
+                .setUserAgent(ua)
+                .setAllowCrossProtocolRedirects(true)
+                .setDefaultRequestProperties(reqProps)
+
+            val mf = DefaultMediaSourceFactory(this).setDataSourceFactory(httpFactory).apply {
+                buildDrm(ch)?.let { d -> setDrmSessionManagerProvider { d } }
+            }
+            val mb = MediaItem.Builder().setUri(ch.url).apply {
+                if (ch.url.contains(".mpd", true)) setMimeType(MimeTypes.APPLICATION_MPD)
+                else if (ch.url.contains(".m3u8", true)) setMimeType(MimeTypes.APPLICATION_M3U8)
+            }
+
+            player = ExoPlayer.Builder(this).setMediaSourceFactory(mf).build().also { exo ->
+                playerView?.player = exo; exo.setMediaItem(mb.build()); exo.prepare(); exo.playWhenReady = true
+                exo.addListener(object : Player.Listener {
+                    override fun onVideoSizeChanged(v: VideoSize) { if (v.width > 0) st("tvDthRes", "${v.width}X${v.height}P") }
+                    override fun onPlayerError(e: PlaybackException) { Toast.makeText(this@MainActivity, "Stream Error: ${e.errorCodeName} - ${e.cause?.message ?: e.message}", Toast.LENGTH_LONG).show() }
+                })
+            }
+            updateDthBar(ch); if (closeGuide) setGuideVisible(false)
+        } catch (e: Exception) {
+            Toast.makeText(this, "Play Error: ${e.message}", Toast.LENGTH_LONG).show()
         }
-        updateDthBar(ch); if (closeGuide) setGuideVisible(false)
     }
 
     private fun updateDthBar(ch: Channel) {
         st("tvDthChNo", effChNo(ch).padStart(3, '0')); st("tvDthChName", ch.name); st("tvDthGroup", ch.group)
         st("tvDthClock", SimpleDateFormat("hh:mm a", Locale.getDefault()).format(Date()))
         fv<ImageView>("ivDthLogo")?.load(ch.logo) { crossfade(true) }
-        runCatching { StreamHelper.bindEpgViews(this, ch, epgMap) }; showDthBar()
+
+        val now = System.currentTimeMillis()
+        val list = epgMap[ch.tvgId] ?: epgMap[ch.name] ?: emptyList()
+        val idx = list.indexOfFirst { it.start <= now && it.stop > now }
+        val fmt = SimpleDateFormat("HH:mm", Locale.getDefault())
+        if (idx != -1) {
+            val cur = list[idx]; val nxt = list.getOrNull(idx + 1)
+            st("tvDthNow", "NOW: ${cur.title}")
+            st("tvDthNowTime", "${fmt.format(Date(cur.start))} - ${fmt.format(Date(cur.stop))}")
+            fv<ProgressBar>("pbDthProgress")?.progress = (((now - cur.start).toFloat() / (cur.stop - cur.start).coerceAtLeast(1L)) * 100).toInt().coerceIn(5, 100)
+            st("tvDthNext", "NEXT: ${nxt?.title ?: "Scheduled Program"}")
+            st("tvDthNextTime", if (nxt != null) "${fmt.format(Date(nxt.start))} - ${fmt.format(Date(nxt.stop))}" else "--:-- - --:--")
+        } else {
+            st("tvDthNow", "NOW: ${ch.name} Live"); st("tvDthNowTime", "--:-- - --:--")
+            fv<ProgressBar>("pbDthProgress")?.progress = 45
+            st("tvDthNext", "NEXT: Upcoming Broadcast"); st("tvDthNextTime", "--:-- - --:--")
+        }
+        showDthBar()
     }
 
     private fun showDthBar() { dthInfoBar?.visibility = View.VISIBLE; handler.removeCallbacks(hideDthRunnable); handler.postDelayed(hideDthRunnable, 6000) }
@@ -271,9 +310,4 @@ class MainActivity : AppCompatActivity() {
     override fun onKeyDown(k: Int, e: KeyEvent?): Boolean {
         if (k in KeyEvent.KEYCODE_0..KeyEvent.KEYCODE_9) { digitBuffer += (k - KeyEvent.KEYCODE_0); tvNumpadOsd?.text = digitBuffer; tvNumpadOsd?.visibility = View.VISIBLE; handler.removeCallbacks(commitDigitsRunnable); handler.postDelayed(commitDigitsRunnable, 1600); return true }
         if (k == KeyEvent.KEYCODE_BACK) { if (guideOverlay?.visibility == View.VISIBLE && currentChannel != null) { setGuideVisible(false); return true }; if (guideOverlay?.visibility != View.VISIBLE) { setGuideVisible(true); return true } }
-        if ((k == KeyEvent.KEYCODE_DPAD_CENTER || k == KeyEvent.KEYCODE_ENTER) && guideOverlay?.visibility != View.VISIBLE) { if (dthInfoBar?.visibility == View.VISIBLE) setGuideVisible(true) else showDthBar(); return true }
-        return super.onKeyDown(k, e)
-    }
-
-    override fun onDestroy() { super.onDestroy(); player?.release() }
-}
+        if ((k == KeyEvent.KEYCODE_DPAD_CENTER || k == KeyEvent.KEYCODE_ENTER) && guideOverlay?.visibility != View.VISIBLE) { if (dthInfoBar?.visibility == View.VISI
