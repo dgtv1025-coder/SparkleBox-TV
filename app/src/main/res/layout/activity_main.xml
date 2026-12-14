@@ -17,19 +17,26 @@
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:layout_gravity="bottom"
-        android:background="#CC11131A"
+        android:layout_marginStart="28dp"
+        android:layout_marginEnd="28dp"
+        android:layout_marginBottom="22dp"
+        android:background="#E610141D"
+        android:elevation="8dp"
         android:orientation="vertical"
-        android:padding="16dp">
+        android:paddingStart="22dp"
+        android:paddingTop="14dp"
+        android:paddingEnd="22dp"
+        android:paddingBottom="16dp">
 
         <TextView
             android:id="@+id/tvChannelInfo"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:focusable="true"
-            android:focusableInTouchMode="true"
-            android:text="Playlist URL set karein"
+            android:ellipsize="end"
+            android:maxLines="1"
+            android:text="CH 1 • Live TV"
             android:textColor="#FFFFFF"
-            android:textSize="18sp"
+            android:textSize="20sp"
             android:textStyle="bold" />
 
         <TextView
@@ -37,52 +44,12 @@
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="4dp"
-            android:focusable="true"
-            android:focusableInTouchMode="true"
-            android:maxLines="2"
-            android:text="EPG: Koi program loaded nahi hai"
-            android:textColor="#F3F4F6"
+            android:ellipsize="end"
+            android:maxLines="1"
+            android:text="EPG: Loading..."
+            android:textColor="#CBD5E1"
             android:textSize="18sp"
             android:textStyle="bold" />
-
-        <LinearLayout
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="10dp"
-            android:orientation="horizontal">
-
-            <Button
-                android:id="@+id/btnPrevChannel"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:focusable="true"
-                android:focusableInTouchMode="true"
-                android:text="Prev"
-                android:textSize="16sp"
-                android:textStyle="bold" />
-
-            <Button
-                android:id="@+id/btnNextChannel"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:layout_marginStart="12dp"
-                android:focusable="true"
-                android:focusableInTouchMode="true"
-                android:text="Next"
-                android:textSize="16sp"
-                android:textStyle="bold" />
-
-            <Button
-                android:id="@+id/btnPlaylistUrl"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:layout_marginStart="12dp"
-                android:focusable="true"
-                android:focusableInTouchMode="true"
-                android:text="Playlist URL"
-                android:textSize="16sp"
-                android:textStyle="bold" />
-        </LinearLayout>
 
     </LinearLayout>
 
