@@ -63,7 +63,7 @@ class MainActivity : AppCompatActivity() {
         btnPlaylistUrl.setOnClickListener { showPlaylistUrlDialog() }
 
         videoView.setOnErrorListener { _, _, _ ->
-            tvEpgInfo.text = "EPG / Stream: Stream play nahi ho saka — channel badlein"
+            tvEpgInfo.text = "EPG: Unable to play stream — switch channel"
             overlayBar.visibility = View.VISIBLE
             true
         }
@@ -72,7 +72,7 @@ class MainActivity : AppCompatActivity() {
         if (savedUrl.isNotBlank()) {
             loadPlaylistFromUrl(savedUrl)
         } else {
-            showNoPlaylistState()
+            showEmptyState()
         }
 
         btnPlaylistUrl.requestFocus()
@@ -84,13 +84,13 @@ class MainActivity : AppCompatActivity() {
             playChannelAt(0)
         } else {
             videoView.stopPlayback()
-            showNoPlaylistState()
+            showEmptyState()
         }
     }
 
-    private fun showNoPlaylistState() {
-        tvChannelInfo.text = "Playlist URL set nahi hai — 'Playlist URL' button dabayein"
-        tvEpgInfo.text = "EPG: Koi channel loaded nahi hai"
+    private fun showEmptyState() {
+        tvChannelInfo.text = "No playlist set — select Playlist URL"
+        tvEpgInfo.text = "EPG: No channel loaded"
         overlayBar.visibility = View.VISIBLE
     }
 
@@ -103,7 +103,7 @@ class MainActivity : AppCompatActivity() {
         }
 
         AlertDialog.Builder(this)
-            .setTitle("Playlist URL")
+            .setTitle("M3U Playlist URL")
             .setView(input)
             .setPositiveButton("Save & Load") { _, _ ->
                 val url = input.text.toString().trim()
@@ -119,8 +119,8 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun loadPlaylistFromUrl(url: String) {
-        tvChannelInfo.text = "Playlist load ho rahi hai..."
-        tvEpgInfo.text = "EPG: Kripya pratiksha karein"
+        tvChannelInfo.text = "Loading M3U playlist..."
+        tvEpgInfo.text = "EPG: Fetching channels"
         overlayBar.visibility = View.VISIBLE
 
         ioExecutor.execute {
@@ -136,8 +136,8 @@ class MainActivity : AppCompatActivity() {
                     setPlaylist(loaded)
                 } else {
                     videoView.stopPlayback()
-                    tvChannelInfo.text = "Playlist load nahi hui — URL check karein"
-                    tvEpgInfo.text = "EPG: Koi channel nahi mila"
+                    tvChannelInfo.text = "Failed to load playlist — check URL"
+                    tvEpgInfo.text = "EPG: No channels found"
                     overlayBar.visibility = View.VISIBLE
                 }
             }
@@ -166,7 +166,7 @@ class MainActivity : AppCompatActivity() {
         if (foundIndex != -1) {
             playChannelAt(foundIndex)
         } else {
-            tvEpgInfo.text = "EPG: Channel $channelNumber playlist mein nahi mila"
+            tvEpgInfo.text = "EPG: Channel $channelNumber not found"
             overlayBar.visibility = View.VISIBLE
         }
     }
