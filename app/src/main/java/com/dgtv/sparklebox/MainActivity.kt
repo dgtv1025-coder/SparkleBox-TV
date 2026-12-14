@@ -8,7 +8,6 @@ import android.os.Looper
 import android.text.InputType
 import android.view.KeyEvent
 import android.view.View
-import android.widget.Button
 import android.widget.EditText
 import android.widget.TextView
 import android.widget.VideoView
@@ -22,9 +21,6 @@ class MainActivity : AppCompatActivity() {
     private lateinit var overlayBar: View
     private lateinit var tvChannelInfo: TextView
     private lateinit var tvEpgInfo: TextView
-    private lateinit var btnPrevChannel: Button
-    private lateinit var btnNextChannel: Button
-    private lateinit var btnPlaylistUrl: Button
 
     private val streamHelper = StreamHelper()
     private val ioExecutor = Executors.newSingleThreadExecutor()
@@ -36,6 +32,12 @@ class MainActivity : AppCompatActivity() {
 
     private val prefs by lazy {
         getSharedPreferences("sparklebox_prefs", Context.MODE_PRIVATE)
+    }
+
+    private val hideOverlayRunnable = Runnable {
+        if (channels.isNotEmpty()) {
+            overlayBar.visibility = View.GONE
+        }
     }
 
     private val applyDigitRunnable = Runnable {
@@ -54,17 +56,12 @@ class MainActivity : AppCompatActivity() {
         overlayBar = findViewById(R.id.overlayBar)
         tvChannelInfo = findViewById(R.id.tvChannelInfo)
         tvEpgInfo = findViewById(R.id.tvEpgInfo)
-        btnPrevChannel = findViewById(R.id.btnPrevChannel)
-        btnNextChannel = findViewById(R.id.btnNextChannel)
-        btnPlaylistUrl = findViewById(R.id.btnPlaylistUrl)
 
-        btnPrevChannel.setOnClickListener { previousChannel() }
-        btnNextChannel.setOnClickListener { nextChannel() }
-        btnPlaylistUrl.setOnClickListener { showPlaylistUrlDialog() }
+        overlayBar.setOnClickListener { showPlaylistUrlDialog() }
 
         videoView.setOnErrorListener { _, _, _ ->
-            tvEpgInfo.text = "EPG: Unable to play stream — switch channel"
-            overlayBar.visibility = View.VISIBLE
+            tvEpgInfo.text = "EPG: Stream unavailable — switch channel"
+            showInfoBarTemporarily(6000L)
             true
         }
 
@@ -72,10 +69,8 @@ class MainActivity : AppCompatActivity() {
         if (savedUrl.isNotBlank()) {
             loadPlaylistFromUrl(savedUrl)
         } else {
-            showEmptyState()
+            showPlaylistUrlDialog()
         }
-
-        btnPlaylistUrl.requestFocus()
     }
 
     fun setPlaylist(newChannels: List<TvChannel>) {
@@ -84,17 +79,22 @@ class MainActivity : AppCompatActivity() {
             playChannelAt(0)
         } else {
             videoView.stopPlayback()
-            showEmptyState()
+            tvChannelInfo.text = "No Playlist Loaded"
+            tvEpgInfo.text = "EPG: Press Menu / OK to enter M3U URL"
+            overlayBar.visibility = View.VISIBLE
         }
     }
 
-    private fun showEmptyState() {
-        tvChannelInfo.text = "No playlist set — select Playlist URL"
-        tvEpgInfo.text = "EPG: No channel loaded"
+    private fun showInfoBarTemporarily(durationMs: Long = 4000L) {
         overlayBar.visibility = View.VISIBLE
+        mainHandler.removeCallbacks(hideOverlayRunnable)
+        mainHandler.postDelayed(hideOverlayRunnable, durationMs)
     }
 
     private fun showPlaylistUrlDialog() {
+        mainHandler.removeCallbacks(hideOverlayRunnable)
+        overlayBar.visibility = View.VISIBLE
+
         val input = EditText(this).apply {
             inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI
             hint = "https://example.com/playlist.m3u"
@@ -114,12 +114,16 @@ class MainActivity : AppCompatActivity() {
                     setPlaylist(emptyList())
                 }
             }
-            .setNegativeButton("Cancel", null)
+            .setNegativeButton("Cancel") { _, _ ->
+                if (channels.isNotEmpty()) {
+                    showInfoBarTemporarily(2500L)
+                }
+            }
             .show()
     }
 
     private fun loadPlaylistFromUrl(url: String) {
-        tvChannelInfo.text = "Loading M3U playlist..."
+        tvChannelInfo.text = "Loading Playlist..."
         tvEpgInfo.text = "EPG: Fetching channels"
         overlayBar.visibility = View.VISIBLE
 
@@ -136,8 +140,8 @@ class MainActivity : AppCompatActivity() {
                     setPlaylist(loaded)
                 } else {
                     videoView.stopPlayback()
-                    tvChannelInfo.text = "Failed to load playlist — check URL"
-                    tvEpgInfo.text = "EPG: No channels found"
+                    tvChannelInfo.text = "Playlist Error"
+                    tvEpgInfo.text = "EPG: Could not load playlist — press Menu for URL"
                     overlayBar.visibility = View.VISIBLE
                 }
             }
@@ -151,7 +155,7 @@ class MainActivity : AppCompatActivity() {
 
         tvChannelInfo.text = "CH ${channel.number} • ${channel.name}"
         tvEpgInfo.text = "EPG: ${channel.epgTitle}"
-        overlayBar.visibility = View.VISIBLE
+        showInfoBarTemporarily(4000L)
 
         if (channel.streamUrl.isNotBlank()) {
             videoView.stopPlayback()
@@ -167,7 +171,7 @@ class MainActivity : AppCompatActivity() {
             playChannelAt(foundIndex)
         } else {
             tvEpgInfo.text = "EPG: Channel $channelNumber not found"
-            overlayBar.visibility = View.VISIBLE
+            showInfoBarTemporarily(3000L)
         }
     }
 
@@ -201,20 +205,30 @@ class MainActivity : AppCompatActivity() {
 
             if (digit != null) {
                 digitBuffer.append(digit)
-                tvChannelInfo.text = "Channel Number: $digitBuffer"
+                tvChannelInfo.text = "CH $digitBuffer"
+                tvEpgInfo.text = "EPG: Switching channel..."
                 overlayBar.visibility = View.VISIBLE
+                mainHandler.removeCallbacks(hideOverlayRunnable)
                 mainHandler.removeCallbacks(applyDigitRunnable)
                 mainHandler.postDelayed(applyDigitRunnable, 1200L)
                 return true
             }
 
             when (event.keyCode) {
-                KeyEvent.KEYCODE_CHANNEL_UP -> {
+                KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_CHANNEL_UP -> {
                     nextChannel()
                     return true
                 }
-                KeyEvent.KEYCODE_CHANNEL_DOWN -> {
+                KeyEvent.KEYCODE_DPAD_DOWN, KeyEvent.KEYCODE_CHANNEL_DOWN -> {
                     previousChannel()
+                    return true
+                }
+                KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER -> {
+                    if (overlayBar.visibility == View.VISIBLE) {
+                        overlayBar.visibility = View.GONE
+                    } else {
+                        showInfoBarTemporarily(4000L)
+                    }
                     return true
                 }
                 KeyEvent.KEYCODE_MENU -> {
@@ -227,6 +241,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     override fun onDestroy() {
+        mainHandler.removeCallbacks(hideOverlayRunnable)
         mainHandler.removeCallbacks(applyDigitRunnable)
         videoView.stopPlayback()
         ioExecutor.shutdown()
