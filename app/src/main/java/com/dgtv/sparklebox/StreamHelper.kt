@@ -22,67 +22,73 @@ class StreamHelper {
 
     fun formatEpgText(program: EpgProgram?): String {
         if (program == null || program.title.isBlank()) {
-            return "EPG: Program info available nahi hai"
+            return "EPG: No program information available"
         }
         return "EPG: ${program.title}"
     }
 
     fun fetchM3uChannels(playlistUrl: String): List<TvChannel> {
-        val trimmedUrl = playlistUrl.trim()
-        if (trimmedUrl.isEmpty()) return emptyList()
+        val cleanUrl = playlistUrl.trim()
+        if (cleanUrl.isEmpty()) return emptyList()
 
-        val connection = (URL(trimmedUrl).openConnection() as HttpURLConnection).apply {
+        val connection = (URL(cleanUrl).openConnection() as HttpURLConnection).apply {
             requestMethod = "GET"
-            connectTimeout = 8000
-            readTimeout = 8000
+            connectTimeout = 10000
+            readTimeout = 12000
             instanceFollowRedirects = true
+            setRequestProperty("User-Agent", "SparkleBoxTV/1.0")
         }
 
         return try {
-            val rawText = connection.inputStream.bufferedReader().use { it.readText() }
-            parseM3u(rawText)
+            val content = connection.inputStream.bufferedReader().use { it.readText() }
+            parseM3u(content)
         } finally {
             connection.disconnect()
         }
     }
 
     fun parseM3u(m3uContent: String): List<TvChannel> {
-        val result = mutableListOf<TvChannel>()
+        val channels = mutableListOf<TvChannel>()
         var currentName = ""
-        var currentEpg = "Live Broadcast"
-        var channelNum = 1
+        var currentEpg = "Live Stream"
+        var channelNumber = 1
 
         for (rawLine in m3uContent.lines()) {
             val line = rawLine.trim()
             if (line.isEmpty()) continue
 
             if (line.startsWith("#EXTINF:")) {
-                val titlePart = line.substringAfter(",", missingDelimiterValue = "").trim()
-                currentName = if (titlePart.isNotEmpty()) titlePart else "Channel $channelNum"
+                val titleFromLine = line.substringAfter(",", missingDelimiterValue = "").trim()
+                val tvgName = Regex("""tvg-name="([^"]*)"""").find(line)?.groupValues?.get(1)?.trim()
+                val groupTitle = Regex("""group-title="([^"]*)"""").find(line)?.groupValues?.get(1)?.trim()
 
-                val tvgNameMatch = Regex("""tvg-name="([^"]*)"""").find(line)?.groupValues?.get(1)?.trim()
-                val groupMatch = Regex("""group-title="([^"]*)"""").find(line)?.groupValues?.get(1)?.trim()
+                currentName = when {
+                    titleFromLine.isNotEmpty() -> titleFromLine
+                    !tvgName.isNullOrEmpty() -> tvgName
+                    else -> "Channel $channelNumber"
+                }
+
                 currentEpg = when {
-                    !groupMatch.isNullOrEmpty() && !tvgNameMatch.isNullOrEmpty() -> "$tvgNameMatch • $groupMatch"
-                    !tvgNameMatch.isNullOrEmpty() -> tvgNameMatch
-                    !groupMatch.isNullOrEmpty() -> groupMatch
+                    !tvgName.isNullOrEmpty() && !groupTitle.isNullOrEmpty() -> "$tvgName • $groupTitle"
+                    !tvgName.isNullOrEmpty() -> tvgName
+                    !groupTitle.isNullOrEmpty() -> "$currentName • $groupTitle"
                     else -> "$currentName • Live"
                 }
             } else if (!line.startsWith("#")) {
-                val nameToUse = if (currentName.isNotEmpty()) currentName else "Channel $channelNum"
-                result.add(
+                val finalName = if (currentName.isNotEmpty()) currentName else "Channel $channelNumber"
+                channels.add(
                     TvChannel(
-                        number = channelNum,
-                        name = nameToUse,
+                        number = channelNumber,
+                        name = finalName,
                         streamUrl = line,
                         epgTitle = currentEpg
                     )
                 )
-                channelNum++
+                channelNumber++
                 currentName = ""
-                currentEpg = "Live Broadcast"
+                currentEpg = "Live Stream"
             }
         }
-        return result
+        return channels
     }
 }
